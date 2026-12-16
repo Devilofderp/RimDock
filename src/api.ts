@@ -5,14 +5,23 @@ import type {
   DiagnosticIssue,
   ModProfile,
   ModsConfigData,
+  PlayerLogAnalysis,
   RuleDbStatus,
+  SaveFileInfo,
+  SaveModlistResult,
   ScanWorkspaceResult,
   SortExplanation,
   SortResult,
   UserModRule,
 } from "./types";
 
-export const api = {
+declare global {
+  interface Window {
+    __RIMDOCK_MOCK_API__?: typeof tauriApi;
+  }
+}
+
+const tauriApi = {
   scanWorkspace: () => invoke<ScanWorkspaceResult>("scan_workspace"),
 
   sortMods: (activeMods: string[]) =>
@@ -60,10 +69,33 @@ export const api = {
   restoreBackup: (fileName: string) =>
     invoke<ModsConfigData>("restore_backup", { fileName }),
 
-  launchRimworld: () => invoke<void>("launch_rimworld"),
+  getModPreview: (packageId: string) =>
+    invoke<string | null>("get_mod_preview", { packageId }),
+
+  listSaves: () => invoke<SaveFileInfo[]>("list_saves"),
+
+  readSaveModlist: (fileName: string, currentActive: string[]) =>
+    invoke<SaveModlistResult>("read_save_modlist", { fileName, currentActive }),
+
+  analyzePlayerLog: () => invoke<PlayerLogAnalysis>("analyze_player_log"),
+
+  launchRimworld: (extraArgs?: string[]) =>
+    invoke<void>("launch_rimworld", { extraArgs: extraArgs ?? null }),
 
   openPathInExplorer: (path: string) =>
     invoke<void>("open_path_in_explorer", { path }),
 
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
 };
+
+// Proxy lets browser-based visual verification inject realistic mock data cleanly
+// while Tauri desktop runtime always invokes native Rust IPC directly.
+export const api: typeof tauriApi = new Proxy(tauriApi, {
+  get(target, prop, receiver) {
+    if (typeof window !== "undefined" && window.__RIMDOCK_MOCK_API__) {
+      const mockFn = window.__RIMDOCK_MOCK_API__[prop as keyof typeof tauriApi];
+      if (mockFn) return mockFn;
+    }
+    return Reflect.get(target, prop, receiver);
+  },
+});

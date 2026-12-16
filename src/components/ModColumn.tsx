@@ -1,7 +1,13 @@
 import React, { useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowLeft, ArrowRight, Search, X } from "lucide-react";
-import type { DiagnosticSeverity, ModInfo, QuickFilter, UserModRule } from "../types";
+import type {
+  DiagnosticSeverity,
+  InactiveSortMode,
+  ModInfo,
+  QuickFilter,
+  UserModRule,
+} from "../types";
 
 export interface ColumnModItem {
   packageId: string;
@@ -20,6 +26,8 @@ interface ModColumnProps {
   onSearchChange: (val: string) => void;
   filter: QuickFilter;
   onFilterChange: (f: QuickFilter) => void;
+  sortMode?: InactiveSortMode;
+  onSortModeChange?: (s: InactiveSortMode) => void;
   selectedIds: Set<string>;
   inspectedId: string | null;
   userRules: Record<string, UserModRule>;
@@ -27,15 +35,12 @@ interface ModColumnProps {
   onSelect: (ids: Set<string>, primaryId: string | null) => void;
   onTransfer: (ids: string[], insertAtIndex?: number) => void;
   onReorderActive?: (draggedIds: string[], targetIndex: number) => void;
-  onContextMenu: (e: React.MouseEvent, item: ColumnModItem, column: "inactive" | "active") => void;
+  onContextMenu: (
+    e: React.MouseEvent,
+    item: ColumnModItem,
+    column: "inactive" | "active"
+  ) => void;
 }
-
-const FILTERS: { id: QuickFilter; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "dlc", label: "DLC" },
-  { id: "outdated", label: "Outdated" },
-  { id: "issues", label: "Issues" },
-];
 
 export const ModColumn: React.FC<ModColumnProps> = ({
   kind,
@@ -46,6 +51,8 @@ export const ModColumn: React.FC<ModColumnProps> = ({
   onSearchChange,
   filter,
   onFilterChange,
+  sortMode,
+  onSortModeChange,
   selectedIds,
   inspectedId,
   userRules,
@@ -59,15 +66,16 @@ export const ModColumn: React.FC<ModColumnProps> = ({
   const lastClickedIndexRef = useRef<number | null>(null);
 
   const [isColumnDragOver, setIsColumnDragOver] = useState(false);
-  const [dropHint, setDropHint] = useState<{ index: number; position: "before" | "after" } | null>(
-    null
-  );
+  const [dropHint, setDropHint] = useState<{
+    index: number;
+    position: "before" | "after";
+  } | null>(null);
 
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 36,
-    overscan: 14,
+    estimateSize: () => 26,
+    overscan: 18,
   });
 
   const selectedInThisColumn = useMemo(() => {
@@ -205,86 +213,101 @@ export const ModColumn: React.FC<ModColumnProps> = ({
 
   return (
     <section
-      className={`dock-panel ${isColumnDragOver ? "drag-target-active" : ""}`}
+      className={`pane ${isColumnDragOver ? "drag-target-active" : ""}`}
       onDragOver={handleColumnDragOver}
       onDragLeave={handleColumnDragLeave}
       onDrop={handleColumnDrop}
     >
-      <div className="panel-header">
-        <div className="panel-header-top">
-          <div className="panel-title-group">
-            <h2 className="panel-title">{title}</h2>
-            <span className="count-badge">
-              {items.length === totalCount ? totalCount : `${items.length} / ${totalCount}`}
-            </span>
-          </div>
-          {selectedInThisColumn.length > 0 && (
+      <div className="pane-header">
+        <div className="pane-title">
+          <span>{title}</span>
+          <span className="pane-count">
+            ({items.length === totalCount ? totalCount : `${items.length}/${totalCount}`})
+          </span>
+        </div>
+
+        {selectedInThisColumn.length > 0 && (
+          <button
+            className="btn btn-xs"
+            onClick={() => onTransfer(selectedInThisColumn)}
+            title={
+              kind === "inactive"
+                ? "Activate selected mods"
+                : "Deactivate selected mods"
+            }
+          >
+            {kind === "inactive" ? (
+              <>
+                Activate ({selectedInThisColumn.length}) <ArrowRight size={12} />
+              </>
+            ) : (
+              <>
+                <ArrowLeft size={12} /> Remove ({selectedInThisColumn.length})
+              </>
+            )}
+          </button>
+        )}
+      </div>
+
+      <div className="pane-toolbar">
+        <div className="search-wrap">
+          <Search size={12} className="search-icon" />
+          <input
+            type="text"
+            className="search-input"
+            placeholder={`Filter ${title.toLowerCase()} (e.g. -1.7)...`}
+            value={search}
+            onChange={(e) => onSearchChange(e.target.value)}
+            title="Filter by name, author, packageId, Workshop ID, or version (-1.7 excludes 1.7)"
+          />
+          {search && (
             <button
-              className="btn btn-sm"
-              onClick={() => onTransfer(selectedInThisColumn)}
-              title={
-                kind === "inactive"
-                  ? "Move selected mods to Active"
-                  : "Move selected mods to Inactive"
-              }
+              className="search-clear"
+              onClick={() => onSearchChange("")}
+              aria-label="Clear search"
             >
-              {kind === "inactive" ? (
-                <>
-                  Activate ({selectedInThisColumn.length}) <ArrowRight size={13} />
-                </>
-              ) : (
-                <>
-                  <ArrowLeft size={13} /> Deactivate ({selectedInThisColumn.length})
-                </>
-              )}
+              <X size={12} />
             </button>
           )}
         </div>
 
-        <div className="search-row">
-          <div className="search-input-wrap">
-            <Search size={13} className="search-icon" />
-            <input
-              type="text"
-              className="search-input"
-              placeholder={`Search ${title.toLowerCase()} mods...`}
-              value={search}
-              onChange={(e) => onSearchChange(e.target.value)}
-            />
-            {search && (
-              <button
-                className="search-clear"
-                onClick={() => onSearchChange("")}
-                aria-label="Clear search"
-              >
-                <X size={13} />
-              </button>
-            )}
-          </div>
-        </div>
+        <select
+          className="native-select"
+          aria-label={`${title} filter`}
+          value={filter}
+          onChange={(e) => onFilterChange(e.target.value as QuickFilter)}
+        >
+          <option value="all">All</option>
+          <option value="dlc">DLC</option>
+          <option value="outdated">Outdated</option>
+          <option value="issues">Issues</option>
+          <option value="duplicates">Duplicates</option>
+        </select>
 
-        <div className="filter-pills">
-          {FILTERS.map((f) => (
-            <button
-              key={f.id}
-              className={`filter-pill ${filter === f.id ? "active" : ""}`}
-              onClick={() => onFilterChange(f.id)}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
+        {kind === "inactive" && sortMode && onSortModeChange && (
+          <select
+            className="native-select"
+            aria-label="Sort inactive list"
+            value={sortMode}
+            onChange={(e) => onSortModeChange(e.target.value as InactiveSortMode)}
+            title="Sort inactive mods by"
+          >
+            <option value="name">Name</option>
+            <option value="author">Author</option>
+            <option value="folder">Folder</option>
+          </select>
+        )}
       </div>
 
-      <div ref={scrollRef} className="mod-list-scroll">
+      <div ref={scrollRef} className="mod-list-well">
         {items.length === 0 ? (
           <div className="empty-list">
-            <div style={{ fontWeight: 600, color: "var(--text-secondary)" }}>No mods match</div>
-            <div style={{ fontSize: 12 }}>
+            <div style={{ color: "var(--text-secondary)", fontWeight: 600 }}>No matching mods</div>
+            <div>
               {search || filter !== "all"
-                ? "Try clearing your search or switching back to All."
+                ? "Clear search or switch filter back to All."
                 : kind === "active"
-                  ? "Double-click or drag mods here to activate them."
+                  ? "Double-click or drag mods here to activate."
                   : "All installed mods are currently active."}
             </div>
           </div>
@@ -301,12 +324,24 @@ export const ModColumn: React.FC<ModColumnProps> = ({
               const isSelected = selectedIds.has(item.packageId);
               const isInspected = inspectedId === item.packageId;
               const mod = item.modInfo;
-              const verBadge = formatBestVersion(mod);
+              const verInfo = formatBestVersion(mod);
               const userRule = userRules[item.packageId];
               const isDropBefore =
                 dropHint?.index === vRow.index && dropHint.position === "before";
               const isDropAfter =
                 dropHint?.index === vRow.index && dropHint.position === "after";
+
+              const nameClass = [
+                "mod-name",
+                !mod ? "is-missing" : "",
+                mod && (mod.isCore || mod.isDlc) ? "is-official" : "",
+                mod && item.issueSeverity === "error" ? "is-error" : "",
+                mod && item.issueSeverity === "warning" && !mod.supportedForGameVersion
+                  ? "is-warn"
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" ");
 
               return (
                 <div
@@ -320,6 +355,12 @@ export const ModColumn: React.FC<ModColumnProps> = ({
                   onContextMenu={(e) => onContextMenu(e, item, kind)}
                   className={[
                     "mod-row",
+                    vRow.index % 2 === 1 ? "alt" : "",
+                    item.issueSeverity === "error"
+                      ? "sev-error"
+                      : item.issueSeverity === "warning"
+                        ? "sev-warning"
+                        : "",
                     isSelected ? "selected" : "",
                     isInspected ? "inspected" : "",
                     isDropBefore ? "drop-before" : "",
@@ -333,39 +374,34 @@ export const ModColumn: React.FC<ModColumnProps> = ({
                   title={item.issueSummary || mod?.rawPackageId || item.packageId}
                 >
                   {kind === "active" && (
-                    <span className="mod-order-idx">{(item.activeIndex ?? vRow.index) + 1}</span>
+                    <span className="mod-idx">{(item.activeIndex ?? vRow.index) + 1}</span>
                   )}
 
-                  <span
-                    className={`status-dot ${
-                      item.issueSeverity === "error"
-                        ? "error"
-                        : item.issueSeverity === "warning"
-                          ? "warning"
-                          : "none"
-                    }`}
-                  />
-
-                  <div className="mod-name-col">
-                    <span className={`mod-name ${!mod ? "missing" : ""}`}>
+                  <div className="mod-name-wrap">
+                    <span className={nameClass}>
                       {mod ? mod.name : `${item.packageId} (Not installed)`}
                     </span>
                   </div>
 
-                  <div className="mod-badges">
-                    {userRule?.loadTop && <span className="tag-badge tag-pin">TOP</span>}
-                    {userRule?.loadBottom && <span className="tag-badge tag-pin">BOT</span>}
+                  <div className="mod-meta-right">
+                    {userRule?.loadTop && <span className="row-flag flag-pin">TOP</span>}
+                    {userRule?.loadBottom && <span className="row-flag flag-pin">BOT</span>}
+                    {mod?.hasDuplicateInstall && (
+                      <span className="row-flag flag-dup" title="Duplicate installation detected">
+                        DUP
+                      </span>
+                    )}
                     {(mod?.isCore || mod?.isDlc) && (
-                      <span className="tag-badge tag-dlc">{mod.isCore ? "CORE" : "DLC"}</span>
+                      <span className="row-flag flag-official">
+                        {mod.isCore ? "CORE" : "DLC"}
+                      </span>
                     )}
                     {mod?.source === "local" && (
-                      <span className="tag-badge tag-local">LOCAL</span>
+                      <span className="row-flag flag-local">LOC</span>
                     )}
-                    {verBadge && (
-                      <span
-                        className={`tag-badge ${verBadge.ok ? "tag-ver-ok" : "tag-ver-old"}`}
-                      >
-                        {verBadge.label}
+                    {verInfo && (
+                      <span className={`row-ver ${verInfo.ok ? "" : "old"}`}>
+                        {verInfo.label}
                       </span>
                     )}
                   </div>

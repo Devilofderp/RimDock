@@ -1,13 +1,15 @@
 use crate::config_io;
+use crate::diagnostics_io;
 use crate::models::{
-    AppSettings, BackupEntry, ModInfo, ModProfile, ModsConfigData, PathConfig, RuleDbStatus,
-    ScanWorkspaceResult, SortExplanation, SortResult, UserModRule,
+    AppSettings, BackupEntry, ModInfo, ModProfile, ModsConfigData, PathConfig, PlayerLogAnalysis,
+    RuleDbStatus, SaveFileInfo, SaveModlistResult, ScanWorkspaceResult, SortExplanation,
+    SortResult, UserModRule,
 };
-use crate::paths::{detect_paths, rimdock_data_dir, RIMWORLD_APP_ID};
+use crate::paths::{detect_paths, find_rimworld_executable, rimdock_data_dir, RIMWORLD_APP_ID};
 use crate::rules_db::{self, LoadedRuleDatabases};
 use crate::scanner::{normalize_pkg, scan_all_mods};
 use crate::sorter::{analyze_active_mods, sort_active_mods};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
@@ -355,27 +357,95 @@ pub fn restore_backup(
 }
 
 #[tauri::command]
-pub fn launch_rimworld(state: State<'_, AppState>) -> Result<(), String> {
+pub fn get_mod_preview(
+    package_id: String,
+    state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    let key = normalize_pkg(&package_id);
+    let folder = {
+        let cache = state.inner.lock().map_err(|e| e.to_string())?;
+        cache
+            .mods
+            .iter()
+            .find(|m| m.package_id == key)
+            .map(|m| PathBuf::from(&m.folder_path))
+    };
+    let Some(folder_path) = folder else {
+        return Ok(None);
+    };
+    diagnostics_io::read_mod_preview_data_url(&folder_path)
+}
+
+#[tauri::command]
+pub fn list_saves(state: State<'_, AppState>) -> Vec<SaveFileInfo> {
+    let Ok(cache) = state.inner.lock() else {
+        return Vec::new();
+    };
+    let Some(ref saves_dir) = cache.paths.saves_dir else {
+        return Vec::new();
+    };
+    diagnostics_io::list_save_files(Path::new(saves_dir))
+}
+
+#[tauri::command]
+pub fn read_save_modlist(
+    file_name: String,
+    current_active: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<SaveModlistResult, String> {
+    if file_name.contains('/') || file_name.contains('\\') || file_name.contains("..") {
+        return Err("Invalid save filename".to_string());
+    }
+    let cache = state.inner.lock().map_err(|e| e.to_string())?;
+    let saves_dir = cache
+        .paths
+        .saves_dir
+        .as_deref()
+        .ok_or_else(|| "RimWorld Saves folder was not detected".to_string())?;
+    let save_path = Path::new(saves_dir).join(&file_name);
+    if !save_path.is_file() {
+        return Err(format!("Save file '{}' not found", file_name));
+    }
+    let installed_ids: HashSet<String> = cache.mods.iter().map(|m| m.package_id.clone()).collect();
+    diagnostics_io::read_save_modlist(&save_path, &current_active, &installed_ids)
+}
+
+#[tauri::command]
+pub fn analyze_player_log(state: State<'_, AppState>) -> Result<PlayerLogAnalysis, String> {
+    let cache = state.inner.lock().map_err(|e| e.to_string())?;
+    let log_path_str = cache
+        .paths
+        .player_log_path
+        .as_deref()
+        .ok_or_else(|| "RimWorld Player.log was not found (checked Logs\\Player.log and Player.log)".to_string())?;
+    diagnostics_io::analyze_player_log_file(Path::new(log_path_str), &cache.mods)
+}
+
+#[tauri::command]
+pub fn launch_rimworld(
+    extra_args: Option<Vec<String>>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     let cache = state.inner.lock().map_err(|e| e.to_string())?;
     let steam_uri = format!("steam://rungameid/{RIMWORLD_APP_ID}");
 
-    // Prefer Steam launch when Steam install detected; fallback to direct executable.
-    if cache.paths.steam_root.is_some() {
-        return open_target(&steam_uri);
-    }
+    let args: Vec<String> = extra_args
+        .unwrap_or_else(|| cache.settings.launch_args.clone())
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
 
+    // Support RimWorld 1.7 RimWorld.exe as well as legacy RimWorldWin64.exe directly (preserves launch args cleanly).
     if let Some(ref game_dir) = cache.paths.game_dir {
-        #[cfg(target_os = "windows")]
-        let exe = Path::new(game_dir).join("RimWorldWin64.exe");
-        #[cfg(target_os = "linux")]
-        let exe = Path::new(game_dir).join("RimWorldLinux");
-        #[cfg(target_os = "macos")]
-        let exe = Path::new(game_dir).join("RimWorldMac.app");
-
-        if exe.exists() {
-            Command::new(&exe)
-                .spawn()
-                .map_err(|e| format!("Failed to launch RimWorld: {e}"))?;
+        if let Some(exe) = find_rimworld_executable(Path::new(game_dir)) {
+            let mut cmd = Command::new(&exe);
+            cmd.current_dir(game_dir);
+            if !args.is_empty() {
+                cmd.args(&args);
+            }
+            cmd.spawn()
+                .map_err(|e| format!("Failed to launch {}: {e}", exe.display()))?;
             return Ok(());
         }
     }

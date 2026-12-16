@@ -6,6 +6,7 @@ import {
   Database,
   ExternalLink,
   RefreshCw,
+  Settings,
   X,
 } from "lucide-react";
 import type {
@@ -16,6 +17,7 @@ import type {
 } from "../types";
 
 interface RuleSourcesDrawerProps {
+  initialTab?: "rules" | "paths";
   settings: AppSettings;
   paths: PathConfig;
   status: RuleDbStatus;
@@ -54,6 +56,7 @@ const LAYER_META: Record<
 };
 
 export const RuleSourcesDrawer: React.FC<RuleSourcesDrawerProps> = ({
+  initialTab = "rules",
   settings,
   paths,
   status,
@@ -62,6 +65,7 @@ export const RuleSourcesDrawer: React.FC<RuleSourcesDrawerProps> = ({
   onSyncOpenDbs,
   onOpenUrl,
 }) => {
+  const [tab, setTab] = useState<"rules" | "paths">(initialTab);
   const [draft, setDraft] = useState<AppSettings>(() => JSON.parse(JSON.stringify(settings)));
   const [syncing, setSyncing] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -141,68 +145,94 @@ export const RuleSourcesDrawer: React.FC<RuleSourcesDrawerProps> = ({
     switch (src) {
       case "aboutXml":
         return (
-          <span style={{ fontSize: 11.5, color: "var(--accent-green)" }}>
+          <span style={{ fontSize: 11, color: "var(--ok)" }}>
             Always available from installed mods
           </span>
         );
       case "rimPyDb":
         return status.rimpyDbDetected ? (
-          <div style={{ fontSize: 11.5, color: "var(--accent-green)" }}>
+          <div style={{ fontSize: 11, color: "var(--ok)" }}>
             Detected ({status.rimpyRulesCount.toLocaleString()} rules,{" "}
             {status.rimpySteamEntriesCount.toLocaleString()} Steam entries)
           </div>
         ) : (
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+            <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
               Not subscribed locally
             </span>
             <button
-              className="btn btn-sm"
+              className="btn btn-xs"
               onClick={() => onOpenUrl(RIMPY_WORKSHOP_URL)}
             >
-              <ExternalLink size={12} /> Subscribe on Workshop (1847679158)
+              <ExternalLink size={11} /> Subscribe on Workshop (1847679158)
             </button>
           </div>
         );
       case "communityRules":
         return (
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-            <span style={{ fontSize: 11.5, color: status.communityRulesCached ? "var(--accent-green)" : "var(--text-muted)" }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+              flexWrap: "wrap",
+            }}
+          >
+            <span
+              style={{
+                fontSize: 11,
+                color: status.communityRulesCached ? "var(--ok)" : "var(--text-muted)",
+              }}
+            >
               {status.communityRulesCached
                 ? `${status.communityRulesCount.toLocaleString()} mod rules · Synced ${formatTimestamp(status.communityRulesSyncedAt)}`
                 : "Not cached yet"}
             </span>
             <button
-              className="btn btn-sm"
+              className="btn btn-xs"
               disabled={syncing !== null}
               onClick={() => handleSync(true, false, "cr")}
             >
-              <RefreshCw size={12} className={syncing === "cr" ? "spin" : ""} />
+              <RefreshCw size={11} className={syncing === "cr" ? "spin" : ""} />
               {syncing === "cr" ? "Syncing..." : "Sync Community Rules"}
             </button>
           </div>
         );
       case "steamDb":
         return (
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-            <span style={{ fontSize: 11.5, color: status.steamDbCached ? "var(--accent-green)" : "var(--text-muted)" }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+              flexWrap: "wrap",
+            }}
+          >
+            <span
+              style={{
+                fontSize: 11,
+                color: status.steamDbCached ? "var(--ok)" : "var(--text-muted)",
+              }}
+            >
               {status.steamDbCached
                 ? `${status.steamDbEntriesCount.toLocaleString()} entries · Synced ${formatTimestamp(status.steamDbSyncedAt)}`
                 : "Not cached yet"}
             </span>
             <button
-              className="btn btn-sm"
+              className="btn btn-xs"
               disabled={syncing !== null}
               onClick={() => handleSync(false, true, "sdb")}
             >
-              <RefreshCw size={12} className={syncing === "sdb" ? "spin" : ""} />
+              <RefreshCw size={11} className={syncing === "sdb" ? "spin" : ""} />
               {syncing === "sdb" ? "Syncing..." : "Sync Steam DB"}
             </button>
           </div>
         );
       case "userRule":
         return (
-          <span style={{ fontSize: 11.5, color: "var(--accent-cyan)" }}>
+          <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>
             {status.userRulesCount} custom mod rule{status.userRulesCount === 1 ? "" : "s"} active
           </span>
         );
@@ -210,198 +240,222 @@ export const RuleSourcesDrawer: React.FC<RuleSourcesDrawerProps> = ({
   };
 
   return (
-    <div className="overlay-backdrop drawer-align" onClick={onClose}>
-      <div className="drawer-card" onClick={(e) => e.stopPropagation()}>
+    <div className="overlay-backdrop" onClick={onClose}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <Database size={16} color="var(--accent-cyan)" />
-            <span className="modal-title">Rule Sources & Path Settings</span>
+          <div className="modal-title">
+            {tab === "rules" ? <Database size={14} /> : <Settings size={14} />}
+            <span>{tab === "rules" ? "Rule Sources" : "Settings & Paths"}</span>
           </div>
           <button className="btn btn-icon btn-ghost" onClick={onClose} aria-label="Close">
-            <X size={16} />
+            <X size={14} />
+          </button>
+        </div>
+
+        <div className="tab-strip">
+          <button
+            className={`tab-btn ${tab === "rules" ? "active" : ""}`}
+            onClick={() => setTab("rules")}
+          >
+            Sorting Rule Sources
+          </button>
+          <button
+            className={`tab-btn ${tab === "paths" ? "active" : ""}`}
+            onClick={() => setTab("paths")}
+          >
+            Paths &amp; Settings
           </button>
         </div>
 
         <div className="modal-body">
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <div>
-              <div style={{ fontWeight: 700, fontSize: 13 }}>Layered Sorting Databases</div>
-              <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
-                Higher layers (bottom of list) win tie-breaks during cycle resolution.
+          {tab === "rules" ? (
+            <>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                  Higher layers (bottom of list) win tie-breaks during cycle resolution.
+                </div>
+                <button
+                  className="btn btn-sm btn-primary"
+                  disabled={syncing !== null}
+                  onClick={() => handleSync(true, true, "both")}
+                >
+                  <RefreshCw size={12} className={syncing === "both" ? "spin" : ""} />
+                  {syncing === "both" ? "Syncing..." : "Sync Open DBs"}
+                </button>
               </div>
-            </div>
-            <button
-              className="btn btn-sm btn-primary"
-              disabled={syncing !== null}
-              onClick={() => handleSync(true, true, "both")}
-            >
-              <RefreshCw size={12} /> {syncing === "both" ? "Syncing..." : "Sync Open DBs"}
-            </button>
-          </div>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {priorityLayers.map((src, idx) => (
-              <div key={src} className="inspector-card" style={{ gap: 6 }}>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                  <label
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 8,
-                      cursor: "pointer",
-                      fontWeight: 600,
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      className="toggle-checkbox"
-                      checked={isEnabled(src)}
-                      onChange={(e) => setEnabled(src, e.target.checked)}
-                    />
-                    <span>
-                      {idx + 1}. {LAYER_META[src].title}
-                    </span>
-                  </label>
-                  <div style={{ display: "flex", gap: 2 }}>
-                    <button
-                      className="btn btn-icon btn-ghost"
-                      disabled={idx === 0}
-                      onClick={() => movePriority(idx, -1)}
-                      title="Lower priority"
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                {priorityLayers.map((src, idx) => (
+                  <div key={src} className="detail-section">
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                      }}
                     >
-                      <ArrowUp size={13} />
-                    </button>
-                    <button
-                      className="btn btn-icon btn-ghost"
-                      disabled={idx === priorityLayers.length - 1}
-                      onClick={() => movePriority(idx, 1)}
-                      title="Higher priority"
-                    >
-                      <ArrowDown size={13} />
-                    </button>
+                      <label
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8,
+                          cursor: "pointer",
+                          fontWeight: 600,
+                          fontSize: 12,
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          className="toggle-checkbox"
+                          checked={isEnabled(src)}
+                          onChange={(e) => setEnabled(src, e.target.checked)}
+                        />
+                        <span>
+                          {idx + 1}. {LAYER_META[src].title}
+                        </span>
+                      </label>
+                      <div style={{ display: "flex", gap: 2 }}>
+                        <button
+                          className="btn btn-icon btn-ghost"
+                          disabled={idx === 0}
+                          onClick={() => movePriority(idx, -1)}
+                          title="Lower priority"
+                        >
+                          <ArrowUp size={12} />
+                        </button>
+                        <button
+                          className="btn btn-icon btn-ghost"
+                          disabled={idx === priorityLayers.length - 1}
+                          onClick={() => movePriority(idx, 1)}
+                          title="Higher priority"
+                        >
+                          <ArrowDown size={12} />
+                        </button>
+                      </div>
+                    </div>
+                    <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>
+                      {LAYER_META[src].subtitle}
+                    </div>
+                    {renderLayerStatus(src)}
                   </div>
-                </div>
-                <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
-                  {LAYER_META[src].subtitle}
-                </div>
-                {renderLayerStatus(src)}
+                ))}
               </div>
-            ))}
-          </div>
-
-          <div
-            style={{
-              borderTop: "1px solid var(--border-subtle)",
-              paddingTop: 12,
-              display: "flex",
-              flexDirection: "column",
-              gap: 10,
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <div>
-                <div style={{ fontWeight: 700, fontSize: 13 }}>Path Auto-Detection & Overrides</div>
+            </>
+          ) : (
+            <>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                 <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
-                  Leave any field blank to use automatic Steam & RimWorld detection.
+                  Leave any field blank to use automatic Steam &amp; RimWorld detection.
+                </div>
+                <button
+                  className="btn btn-xs"
+                  onClick={() => setDraft((prev) => ({ ...prev, pathOverrides: {} }))}
+                >
+                  Reset Overrides
+                </button>
+              </div>
+
+              <div className="field-group">
+                <label className="field-label">
+                  RimWorld Install Folder{" "}
+                  <span className="mono" style={{ color: "var(--text-muted)", fontWeight: 400 }}>
+                    (Detected: {paths.gameDir || "none"})
+                  </span>
+                </label>
+                <input
+                  type="text"
+                  className="text-input mono"
+                  placeholder={paths.gameDir || "Auto-detect"}
+                  value={draft.pathOverrides.gameDir || ""}
+                  onChange={(e) =>
+                    setDraft((p) => ({
+                      ...p,
+                      pathOverrides: { ...p.pathOverrides, gameDir: e.target.value || null },
+                    }))
+                  }
+                />
+              </div>
+
+              <div className="field-group">
+                <label className="field-label">
+                  Steam Workshop 294100 Folder{" "}
+                  <span className="mono" style={{ color: "var(--text-muted)", fontWeight: 400 }}>
+                    (Detected: {paths.workshopDir || "none"})
+                  </span>
+                </label>
+                <input
+                  type="text"
+                  className="text-input mono"
+                  placeholder={paths.workshopDir || "Auto-detect"}
+                  value={draft.pathOverrides.workshopDir || ""}
+                  onChange={(e) =>
+                    setDraft((p) => ({
+                      ...p,
+                      pathOverrides: { ...p.pathOverrides, workshopDir: e.target.value || null },
+                    }))
+                  }
+                />
+              </div>
+
+              <div className="field-group">
+                <label className="field-label">
+                  ModsConfig.xml Path{" "}
+                  <span className="mono" style={{ color: "var(--text-muted)", fontWeight: 400 }}>
+                    (Detected: {paths.modsConfigPath || "none"})
+                  </span>
+                </label>
+                <input
+                  type="text"
+                  className="text-input mono"
+                  placeholder={paths.modsConfigPath || "Auto-detect"}
+                  value={draft.pathOverrides.modsConfigPath || ""}
+                  onChange={(e) =>
+                    setDraft((p) => ({
+                      ...p,
+                      pathOverrides: {
+                        ...p.pathOverrides,
+                        modsConfigPath: e.target.value || null,
+                      },
+                    }))
+                  }
+                />
+              </div>
+
+              <div className="field-group">
+                <label className="field-label">
+                  RimPy DB Folder Override{" "}
+                  <span className="mono" style={{ color: "var(--text-muted)", fontWeight: 400 }}>
+                    (Detected: {paths.rimpyDbDir || "none"})
+                  </span>
+                </label>
+                <input
+                  type="text"
+                  className="text-input mono"
+                  placeholder={paths.rimpyDbDir || "Auto-detect Workshop 1847679158"}
+                  value={draft.pathOverrides.rimpyDbDir || ""}
+                  onChange={(e) =>
+                    setDraft((p) => ({
+                      ...p,
+                      pathOverrides: { ...p.pathOverrides, rimpyDbDir: e.target.value || null },
+                    }))
+                  }
+                />
+              </div>
+
+              <div className="detail-section">
+                <div className="detail-section-hdr">Detected Environment</div>
+                <div className="meta-table" style={{ padding: 0, border: "none", background: "transparent" }}>
+                  <span className="meta-k">Executable</span>
+                  <span className="meta-v mono">{paths.gameExecutable || "Steam URI"}</span>
+                  <span className="meta-k">Saves Dir</span>
+                  <span className="meta-v mono">{paths.savesDir || "Not found"}</span>
+                  <span className="meta-k">Player.log</span>
+                  <span className="meta-v mono">{paths.playerLogPath || "Not found"}</span>
                 </div>
               </div>
-              <button
-                className="btn btn-sm"
-                onClick={() =>
-                  setDraft((prev) => ({ ...prev, pathOverrides: {} }))
-                }
-              >
-                Reset Overrides
-              </button>
-            </div>
-
-            <div className="field-group">
-              <label className="field-label">
-                RimWorld Install Folder{" "}
-                <span className="mono" style={{ color: "var(--text-muted)" }}>
-                  (Detected: {paths.gameDir || "none"})
-                </span>
-              </label>
-              <input
-                type="text"
-                className="text-input mono"
-                placeholder={paths.gameDir || "Auto-detect"}
-                value={draft.pathOverrides.gameDir || ""}
-                onChange={(e) =>
-                  setDraft((p) => ({
-                    ...p,
-                    pathOverrides: { ...p.pathOverrides, gameDir: e.target.value || null },
-                  }))
-                }
-              />
-            </div>
-
-            <div className="field-group">
-              <label className="field-label">
-                Steam Workshop 294100 Folder{" "}
-                <span className="mono" style={{ color: "var(--text-muted)" }}>
-                  (Detected: {paths.workshopDir || "none"})
-                </span>
-              </label>
-              <input
-                type="text"
-                className="text-input mono"
-                placeholder={paths.workshopDir || "Auto-detect"}
-                value={draft.pathOverrides.workshopDir || ""}
-                onChange={(e) =>
-                  setDraft((p) => ({
-                    ...p,
-                    pathOverrides: { ...p.pathOverrides, workshopDir: e.target.value || null },
-                  }))
-                }
-              />
-            </div>
-
-            <div className="field-group">
-              <label className="field-label">
-                ModsConfig.xml Path{" "}
-                <span className="mono" style={{ color: "var(--text-muted)" }}>
-                  (Detected: {paths.modsConfigPath || "none"})
-                </span>
-              </label>
-              <input
-                type="text"
-                className="text-input mono"
-                placeholder={paths.modsConfigPath || "Auto-detect"}
-                value={draft.pathOverrides.modsConfigPath || ""}
-                onChange={(e) =>
-                  setDraft((p) => ({
-                    ...p,
-                    pathOverrides: {
-                      ...p.pathOverrides,
-                      modsConfigPath: e.target.value || null,
-                    },
-                  }))
-                }
-              />
-            </div>
-
-            <div className="field-group">
-              <label className="field-label">
-                RimPy DB Folder Override{" "}
-                <span className="mono" style={{ color: "var(--text-muted)" }}>
-                  (Detected: {paths.rimpyDbDir || "none"})
-                </span>
-              </label>
-              <input
-                type="text"
-                className="text-input mono"
-                placeholder={paths.rimpyDbDir || "Auto-detect Workshop 1847679158"}
-                value={draft.pathOverrides.rimpyDbDir || ""}
-                onChange={(e) =>
-                  setDraft((p) => ({
-                    ...p,
-                    pathOverrides: { ...p.pathOverrides, rimpyDbDir: e.target.value || null },
-                  }))
-                }
-              />
-            </div>
-          </div>
+            </>
+          )}
         </div>
 
         <div className="modal-footer">
@@ -413,7 +467,7 @@ export const RuleSourcesDrawer: React.FC<RuleSourcesDrawerProps> = ({
             disabled={saving}
             onClick={() => handleApply(true)}
           >
-            <CheckCircle2 size={14} /> {saving ? "Applying..." : "Apply & Rescan"}
+            <CheckCircle2 size={13} /> {saving ? "Applying..." : "Apply & Rescan"}
           </button>
         </div>
       </div>

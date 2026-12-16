@@ -44,34 +44,34 @@ export const BackupsModal: React.FC<BackupsModalProps> = ({
     <div className="overlay-backdrop" onClick={onClose}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <History size={16} color="var(--accent-cyan)" />
-            <span className="modal-title">Rolling ModsConfig.xml Backups</span>
+          <div className="modal-title">
+            <History size={14} />
+            <span>Rolling ModsConfig.xml Backups</span>
           </div>
           <button className="btn btn-icon btn-ghost" onClick={onClose} aria-label="Close">
-            <X size={16} />
+            <X size={14} />
           </button>
         </div>
 
         <div className="modal-body">
-          <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+          <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
             RimDock automatically saves a snapshot of your previous{" "}
             <span className="mono">ModsConfig.xml</span> before every Save or Restore.
           </div>
 
           {backups.length === 0 ? (
-            <div className="empty-list" style={{ padding: 32 }}>
+            <div className="empty-list" style={{ padding: 28 }}>
               No rolling backups created yet. Your first Save will automatically create one.
             </div>
           ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               {backups.map((b) => (
-                <div key={b.fileName} className="switch-row">
+                <div key={b.fileName} className="list-row-card">
                   <div>
                     <div className="mono" style={{ fontWeight: 600 }}>
                       {b.fileName}
                     </div>
-                    <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                    <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>
                       {b.activeModCount} active mods · {formatSize(b.sizeBytes)} ·{" "}
                       {new Date(b.createdAt).toLocaleString()}
                     </div>

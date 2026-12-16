@@ -35,6 +35,21 @@ pub fn detect_paths(overrides: &PathOverrides) -> PathConfig {
         .as_ref()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()));
 
+    let user_data_dir = config_dir
+        .as_ref()
+        .and_then(|c| c.parent().map(|p| p.to_path_buf()));
+
+    let saves_dir = user_data_dir
+        .as_ref()
+        .map(|u| u.join("Saves"))
+        .filter(|p| p.is_dir());
+
+    let player_log_path = user_data_dir
+        .as_deref()
+        .and_then(find_player_log_in_user_dir);
+
+    let game_executable = game_dir.as_deref().and_then(find_rimworld_executable);
+
     let rimpy_db_dir = resolve_override(overrides.rimpy_db_dir.as_deref()).or_else(|| {
         workshop_dir
             .as_ref()
@@ -63,6 +78,9 @@ pub fn detect_paths(overrides: &PathOverrides) -> PathConfig {
         workshop_dir: workshop_dir.map(path_to_string),
         config_dir: config_dir.map(path_to_string),
         mods_config_path: mods_config_path.map(path_to_string),
+        saves_dir: saves_dir.map(path_to_string),
+        player_log_path: player_log_path.map(path_to_string),
+        game_executable: game_executable.map(path_to_string),
         rimpy_db_dir: rimpy_db_dir.map(path_to_string),
         game_version_full,
         game_version_short,
@@ -77,6 +95,37 @@ fn resolve_override(opt: Option<&str>) -> Option<PathBuf> {
 
 fn path_to_string(p: PathBuf) -> String {
     p.to_string_lossy().to_string()
+}
+
+/// Detect the RimWorld executable inside a game folder (supports RimWorld 1.7 RimWorld.exe and legacy RimWorldWin64.exe).
+pub fn find_rimworld_executable(game_dir: &Path) -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    let candidates = ["RimWorld.exe", "RimWorldWin64.exe", "RimWorldWin.exe"];
+    #[cfg(target_os = "linux")]
+    let candidates = ["RimWorldLinux", "RimWorld"];
+    #[cfg(target_os = "macos")]
+    let candidates = ["RimWorldMac.app", "RimWorld.app"];
+
+    for name in candidates {
+        let p = game_dir.join(name);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Detect RimWorld's Player.log (RimWorld 1.7 writes Logs/Player.log; legacy Unity writes Player.log).
+pub fn find_player_log_in_user_dir(user_data_dir: &Path) -> Option<PathBuf> {
+    let waylith = user_data_dir.join("Logs").join("Player.log");
+    if waylith.is_file() {
+        return Some(waylith);
+    }
+    let legacy = user_data_dir.join("Player.log");
+    if legacy.is_file() {
+        return Some(legacy);
+    }
+    None
 }
 
 pub fn extract_major_minor_version(version_str: &str) -> Option<String> {

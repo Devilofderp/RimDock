@@ -48,9 +48,18 @@ pub fn scan_all_mods(paths: &PathConfig) -> Vec<ModInfo> {
     let mut by_id: HashMap<String, ModInfo> = HashMap::with_capacity(parsed.len());
     for mut m in parsed {
         if let Some(existing) = by_id.get_mut(&m.package_id) {
+            let mut all_paths = existing.duplicate_paths.clone();
+            if all_paths.is_empty() {
+                all_paths.push(existing.folder_path.clone());
+            }
+            if !all_paths.contains(&m.folder_path) {
+                all_paths.push(m.folder_path.clone());
+            }
             existing.has_duplicate_install = true;
+            existing.duplicate_paths = all_paths.clone();
             if is_better_duplicate(&m, existing) {
                 m.has_duplicate_install = true;
+                m.duplicate_paths = all_paths;
                 *existing = m;
             }
         } else {
@@ -485,6 +494,7 @@ pub fn parse_about_xml(
         incompatible_with,
         supported_for_game_version,
         has_duplicate_install: false,
+        duplicate_paths: Vec::new(),
     })
 }
 

@@ -86,6 +86,8 @@ pub struct ModInfo {
     pub incompatible_with: Vec<String>,
     pub supported_for_game_version: bool,
     pub has_duplicate_install: bool,
+    #[serde(default)]
+    pub duplicate_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -98,6 +100,9 @@ pub struct PathConfig {
     pub workshop_dir: Option<String>,
     pub config_dir: Option<String>,
     pub mods_config_path: Option<String>,
+    pub saves_dir: Option<String>,
+    pub player_log_path: Option<String>,
+    pub game_executable: Option<String>,
     pub rimpy_db_dir: Option<String>,
     pub game_version_full: Option<String>,
     pub game_version_short: Option<String>,
@@ -190,6 +195,8 @@ pub struct AppSettings {
     pub path_overrides: PathOverrides,
     pub rule_db: RuleDbSettings,
     pub max_backups: usize,
+    #[serde(default)]
+    pub launch_args: Vec<String>,
 }
 
 impl Default for AppSettings {
@@ -199,6 +206,7 @@ impl Default for AppSettings {
             path_overrides: PathOverrides::default(),
             rule_db: RuleDbSettings::default(),
             max_backups: 30,
+            launch_args: Vec::new(),
         }
     }
 }
@@ -292,4 +300,65 @@ pub struct BackupEntry {
     pub created_at: String,
     pub size_bytes: u64,
     pub active_mod_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveFileInfo {
+    pub file_name: String,
+    pub display_name: String,
+    pub path: String,
+    pub modified_at: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveModlistResult {
+    pub file_name: String,
+    pub game_version: Option<String>,
+    pub mod_ids: Vec<String>,
+    pub mod_names: Vec<String>,
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    pub missing_locally: Vec<String>,
+    pub reordered_count: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LogIssueCategory {
+    AssemblyLoadError,
+    DefLoadError,
+    ModError,
+    RuntimeError,
+    DuplicatePackageId,
+    OtherError,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogCulpritSummary {
+    pub label: String,
+    pub matched_package_id: Option<String>,
+    pub category: LogIssueCategory,
+    pub count: usize,
+    pub sample_message: String,
+    pub first_line: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerLogAnalysis {
+    pub log_path: String,
+    pub file_size_bytes: u64,
+    pub modified_at: Option<String>,
+    pub game_version: Option<String>,
+    pub total_lines: usize,
+    pub error_lines: usize,
+    pub warning_lines: usize,
+    pub duplicate_package_ids: Vec<String>,
+    pub failed_assemblies: Vec<String>,
+    pub culprits: Vec<LogCulpritSummary>,
+    pub recent_errors: Vec<String>,
 }

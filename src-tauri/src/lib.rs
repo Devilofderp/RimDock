@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod config_io;
+pub mod diagnostics_io;
 pub mod models;
 pub mod paths;
 pub mod rules_db;
@@ -27,6 +28,10 @@ pub fn run() {
             commands::import_modlist,
             commands::list_backups,
             commands::restore_backup,
+            commands::get_mod_preview,
+            commands::list_saves,
+            commands::read_save_modlist,
+            commands::analyze_player_log,
             commands::launch_rimworld,
             commands::open_path_in_explorer,
             commands::open_external_url,

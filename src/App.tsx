@@ -3,29 +3,35 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowLeftRight,
+  ArrowUpDown,
   CheckCircle2,
   Copy,
   Database,
   ExternalLink,
   FolderOpen,
-  History,
-  Layers,
   Pin,
   Play,
   RefreshCw,
   Save,
-  Sparkles,
+  Trash2,
 } from "lucide-react";
 import { api } from "./api";
+import { ActionRail } from "./components/ActionRail";
 import { BackupsModal } from "./components/BackupsModal";
-import { InspectorPanel } from "./components/InspectorPanel";
+import { LaunchArgsModal } from "./components/LaunchArgsModal";
 import { ModColumn, type ColumnModItem } from "./components/ModColumn";
+import { ModDetailsPanel } from "./components/ModDetailsPanel";
+import { PlayerLogModal } from "./components/PlayerLogModal";
 import { ProfilesModal } from "./components/ProfilesModal";
 import { RuleSourcesDrawer } from "./components/RuleSourcesDrawer";
+import { SavesModal } from "./components/SavesModal";
+import { SimpleDetailStrip } from "./components/SimpleDetailStrip";
+import { matchModSearch } from "./utils/search";
 import type {
   AppSettings,
   DiagnosticIssue,
   DiagnosticSeverity,
+  InactiveSortMode,
   ModInfo,
   PathConfig,
   QuickFilter,
@@ -59,30 +65,17 @@ const DEFAULT_SETTINGS: AppSettings = {
     priorityOrder: ["steamDb", "communityRules", "rimPyDb", "aboutXml", "userRule"],
   },
   maxBackups: 30,
+  launchArgs: [],
 };
 
-function fuzzyMatch(query: string, mod?: ModInfo, fallbackId?: string): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  const hay = mod
-    ? `${mod.name} ${mod.packageId} ${mod.author} ${mod.publishedFileId ?? ""}`.toLowerCase()
-    : (fallbackId ?? "").toLowerCase();
-  // Match all whitespace-separated tokens, or subsequence fallback for single token.
-  const tokens = q.split(/\s+/).filter(Boolean);
-  if (tokens.every((t) => hay.includes(t))) {
-    return true;
-  }
-  if (tokens.length === 1) {
-    let idx = 0;
-    for (const ch of q) {
-      idx = hay.indexOf(ch, idx);
-      if (idx === -1) return false;
-      idx += 1;
-    }
-    return true;
-  }
-  return false;
-}
+const EMPTY_USER_RULE: UserModRule = {
+  loadAfter: [],
+  loadBefore: [],
+  loadTop: false,
+  loadBottom: false,
+  incompatibleWith: [],
+  comment: null,
+};
 
 export default function App() {
   const [loading, setLoading] = useState(true);
@@ -111,14 +104,30 @@ export default function App() {
   const [activeSearch, setActiveSearch] = useState("");
   const [inactiveFilter, setInactiveFilter] = useState<QuickFilter>("all");
   const [activeFilter, setActiveFilter] = useState<QuickFilter>("all");
+  const [inactiveSortMode, setInactiveSortMode] = useState<InactiveSortMode>("name");
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [inspectedId, setInspectedId] = useState<string | null>(null);
   const [showAllDiagnostics, setShowAllDiagnostics] = useState(false);
+  const [requestedDetailsTab, setRequestedDetailsTab] = useState<{
+    tab: "description" | "rules" | "issues";
+    nonce: number;
+  } | null>(null);
 
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [profilesOpen, setProfilesOpen] = useState(false);
+  // Preview image cache (packageId -> data URL | null)
+  const previewCacheRef = useRef<Map<string, string | null>>(new Map());
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+
+  // Modals
+  const [rulesModalTab, setRulesModalTab] = useState<"rules" | "paths" | null>(null);
+  const [profilesModalTab, setProfilesModalTab] = useState<"profiles" | "export" | "import" | null>(
+    null
+  );
   const [backupsOpen, setBackupsOpen] = useState(false);
+  const [savesOpen, setSavesOpen] = useState(false);
+  const [playerLogOpen, setPlayerLogOpen] = useState(false);
+  const [launchArgsOpen, setLaunchArgsOpen] = useState(false);
+
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
@@ -130,7 +139,7 @@ export default function App() {
     setToasts((prev) => [...prev.slice(-3), { id, message, kind }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4200);
+    }, 4000);
   }, []);
 
   const modsById = useMemo(() => {
@@ -171,21 +180,76 @@ export default function App() {
     return { errors, warnings };
   }, [diagnostics]);
 
+  const activeDbSummary = useMemo(() => {
+    const enabled: string[] = [];
+    if (settings.ruleDb.useAboutXml) enabled.push("About.xml");
+    if (settings.ruleDb.useRimpyDb && ruleDbStatus.rimpyDbDetected) enabled.push("RimPy DB");
+    if (settings.ruleDb.useCommunityRules && ruleDbStatus.communityRulesCached) {
+      enabled.push("Community Rules");
+    }
+    if (settings.ruleDb.useSteamDb && ruleDbStatus.steamDbCached) enabled.push("Steam DB");
+    if (settings.ruleDb.useUserRules && ruleDbStatus.userRulesCount > 0) {
+      enabled.push(`User (${ruleDbStatus.userRulesCount})`);
+    }
+    return enabled.length > 0 ? enabled.join(" · ") : "None";
+  }, [settings.ruleDb, ruleDbStatus]);
+
+  // Fetch About/Preview.png whenever inspectedId changes
+  useEffect(() => {
+    if (!inspectedId || !modsById.has(inspectedId)) {
+      setPreviewUrl(null);
+      return;
+    }
+    if (previewCacheRef.current.has(inspectedId)) {
+      setPreviewUrl(previewCacheRef.current.get(inspectedId) ?? null);
+      return;
+    }
+    let cancelled = false;
+    api
+      .getModPreview(inspectedId)
+      .then((url) => {
+        if (previewCacheRef.current.size > 120) {
+          const firstKey = previewCacheRef.current.keys().next().value;
+          if (firstKey) previewCacheRef.current.delete(firstKey);
+        }
+        previewCacheRef.current.set(inspectedId, url);
+        if (!cancelled) setPreviewUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setPreviewUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [inspectedId, modsById]);
+
   const runScan = useCallback(
     async (showToast = false) => {
       setLoading(true);
       try {
         const res = await api.scanWorkspace();
+        previewCacheRef.current.clear();
         setPaths(res.paths);
         setMods(res.mods);
         setActiveMods(res.activeMods);
         setSavedActiveMods(res.activeMods);
-        setSettings(res.settings);
+        setSettings({
+          ...DEFAULT_SETTINGS,
+          ...res.settings,
+          launchArgs: res.settings.launchArgs ?? [],
+        });
         setRuleDbStatus(res.ruleDbStatus);
         setUserRules(res.userRules);
         setExplanations(res.explanations);
         setDiagnostics(res.diagnostics);
         setScanDurationMs(res.scanDurationMs);
+
+        // Preselect the first active mod if nothing is selected yet so the details pane feels alive immediately.
+        setInspectedId((prev) => {
+          if (prev && res.mods.some((m) => m.packageId === prev)) return prev;
+          return res.activeMods[0] ?? res.mods[0]?.packageId ?? null;
+        });
+
         if (showToast) {
           notify(`Scanned ${res.mods.length} mods in ${res.scanDurationMs} ms.`, "success");
         }
@@ -202,15 +266,18 @@ export default function App() {
     runScan(false);
   }, [runScan]);
 
-  // Close context menu on any outside click or Escape.
+  // Close context menu / modals on Escape or outside click
   useEffect(() => {
     const close = () => setContextMenu(null);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setContextMenu(null);
-        setDrawerOpen(false);
-        setProfilesOpen(false);
+        setRulesModalTab(null);
+        setProfilesModalTab(null);
         setBackupsOpen(false);
+        setSavesOpen(false);
+        setPlayerLogOpen(false);
+        setLaunchArgsOpen(false);
       }
     };
     window.addEventListener("click", close);
@@ -233,7 +300,7 @@ export default function App() {
           setDiagnostics(res.diagnostics);
         })
         .catch(() => {});
-    }, 120);
+    }, 100);
   }, []);
 
   const updateActiveMods = useCallback(
@@ -262,7 +329,7 @@ export default function App() {
     }
   }, [activeMods, notify]);
 
-  // Ctrl+S save shortcut.
+  // Ctrl+S save shortcut
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
@@ -274,7 +341,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [handleSave]);
 
-  const handleAutoSort = async () => {
+  const handleSort = async () => {
     setBusyAction("sort");
     try {
       const res = await api.sortMods(activeMods);
@@ -288,15 +355,27 @@ export default function App() {
         "success"
       );
     } catch (e) {
-      notify(`Auto-Sort failed: ${String(e)}`, "error");
+      notify(`Sort failed: ${String(e)}`, "error");
     } finally {
       setBusyAction(null);
     }
   };
 
-  const handleLaunch = async () => {
+  const handleRestoreUnsaved = () => {
+    updateActiveMods([...savedActiveMods]);
+    notify("Reverted unsaved load-order changes.", "info");
+  };
+
+  const handleClearNonCore = () => {
+    const coreOnly = activeMods.filter((id) => id === "ludeon.rimworld");
+    const next = coreOnly.length > 0 ? coreOnly : ["ludeon.rimworld"];
+    updateActiveMods(next);
+    notify("Cleared all non-Core mods from Active list.", "info");
+  };
+
+  const handleLaunch = async (overrideArgs?: string[]) => {
     try {
-      await api.launchRimworld();
+      await api.launchRimworld(overrideArgs);
       notify("Launching RimWorld...", "info");
     } catch (e) {
       notify(`Launch failed: ${String(e)}`, "error");
@@ -310,7 +389,23 @@ export default function App() {
     try {
       await api.saveAppSettings(next);
     } catch {
-      // Non-fatal UI preference persist failure.
+      // Non-fatal preference save failure.
+    }
+  };
+
+  const handleSaveLaunchArgs = async (args: string[]) => {
+    const next = { ...settings, launchArgs: args };
+    setSettings(next);
+    try {
+      await api.saveAppSettings(next);
+      notify(
+        args.length > 0
+          ? `Saved launch arguments: ${args.join(" ")}`
+          : "Cleared custom launch arguments.",
+        "success"
+      );
+    } catch (e) {
+      notify(`Failed to save launch arguments: ${String(e)}`, "error");
     }
   };
 
@@ -344,7 +439,6 @@ export default function App() {
     const moved = activeMods.filter((id) => dragSet.has(id));
     if (moved.length === 0) return;
 
-    // Count how many moved items were originally before targetIndex to adjust splice position cleanly.
     let beforeCount = 0;
     for (let i = 0; i < Math.min(targetIndex, activeMods.length); i++) {
       if (dragSet.has(activeMods[i])) beforeCount++;
@@ -407,21 +501,50 @@ export default function App() {
     api.openExternalUrl(url).catch((e) => notify(String(e), "error"));
   };
 
-  // Build Inactive & Active column item lists.
+  const focusMod = (pkgId: string) => {
+    setShowAllDiagnostics(false);
+    setInspectedId(pkgId);
+    setSelectedIds(new Set([pkgId]));
+  };
+
+  // Build Inactive & Active lists
   const activeSet = useMemo(() => new Set(activeMods), [activeMods]);
 
   const inactiveAll = useMemo<ColumnModItem[]>(() => {
-    return mods
+    const list = mods
       .filter((m) => !activeSet.has(m.packageId))
       .map((m) => ({
         packageId: m.packageId,
         modInfo: m,
-        issueSeverity: !m.supportedForGameVersion ? "warning" : null,
+        issueSeverity: !m.supportedForGameVersion
+          ? ("warning" as DiagnosticSeverity)
+          : m.hasDuplicateInstall
+            ? ("warning" as DiagnosticSeverity)
+            : null,
         issueSummary: !m.supportedForGameVersion
           ? `Targets ${m.supportedVersions.join(", ") || "unknown"}`
-          : undefined,
+          : m.hasDuplicateInstall
+            ? "Duplicate Workshop/Local install detected"
+            : undefined,
       }));
-  }, [mods, activeSet]);
+
+    list.sort((a, b) => {
+      const ma = a.modInfo;
+      const mb = b.modInfo;
+      if (!ma || !mb) return a.packageId.localeCompare(b.packageId);
+      if (inactiveSortMode === "author") {
+        return (
+          ma.author.toLowerCase().localeCompare(mb.author.toLowerCase()) ||
+          ma.name.toLowerCase().localeCompare(mb.name.toLowerCase())
+        );
+      }
+      if (inactiveSortMode === "folder") {
+        return ma.folderPath.toLowerCase().localeCompare(mb.folderPath.toLowerCase());
+      }
+      return ma.name.toLowerCase().localeCompare(mb.name.toLowerCase());
+    });
+    return list;
+  }, [mods, activeSet, inactiveSortMode]);
 
   const activeAll = useMemo<ColumnModItem[]>(() => {
     return activeMods.map((pkgId, idx) => {
@@ -431,8 +554,22 @@ export default function App() {
         packageId: pkgId,
         modInfo,
         activeIndex: idx,
-        issueSeverity: sev?.severity ?? (!modInfo ? "warning" : null),
-        issueSummary: sev?.summary ?? (!modInfo ? "Not installed locally" : undefined),
+        issueSeverity:
+          sev?.severity ??
+          (!modInfo
+            ? "error"
+            : !modInfo.supportedForGameVersion || modInfo.hasDuplicateInstall
+              ? "warning"
+              : null),
+        issueSummary:
+          sev?.summary ??
+          (!modInfo
+            ? "Not installed locally"
+            : !modInfo.supportedForGameVersion
+              ? `Targets ${modInfo.supportedVersions.join(", ") || "unknown"}`
+              : modInfo.hasDuplicateInstall
+                ? "Duplicate Workshop/Local install detected"
+                : undefined),
       };
     });
   }, [activeMods, modsById, severityByPkg]);
@@ -447,7 +584,8 @@ export default function App() {
       if (filter === "dlc" && !(m?.isCore || m?.isDlc)) return false;
       if (filter === "outdated" && (!m || m.supportedForGameVersion)) return false;
       if (filter === "issues" && !item.issueSeverity) return false;
-      return fuzzyMatch(search, m, item.packageId);
+      if (filter === "duplicates" && !m?.hasDuplicateInstall) return false;
+      return matchModSearch(search, m, item.packageId);
     });
   };
 
@@ -471,87 +609,115 @@ export default function App() {
     setSelectedIds(new Set([item.packageId]));
     setContextMenu({
       x: Math.min(e.clientX, window.innerWidth - 220),
-      y: Math.min(e.clientY, window.innerHeight - 250),
+      y: Math.min(e.clientY, window.innerHeight - 280),
       item,
       column,
     });
   };
 
+  const inspectedMod = inspectedId ? modsById.get(inspectedId) : undefined;
+  const inspectedActiveIdx = inspectedId ? activeMods.indexOf(inspectedId) : -1;
+  const inspectedIssue = inspectedId ? severityByPkg.get(inspectedId) : undefined;
+
   return (
     <div className="app-shell">
-      {/* Top Action Bar */}
+      {/* Compact 34px Native Top Header Bar */}
       <header className="top-bar">
-        <div className="brand-group">
-          <div className="brand-mark" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-              <circle
-                cx="12"
-                cy="12"
-                r="8.2"
-                stroke="#38bdf8"
-                strokeWidth="2.1"
-                strokeDasharray="38 14"
-              />
-              <circle cx="17.3" cy="6.6" r="2.2" fill="#f59e0b" />
-              <circle cx="12" cy="12" r="3.4" fill="#e6edf6" />
-              <circle cx="12" cy="12" r="1.4" fill="#0ea5e9" />
-            </svg>
-          </div>
-          <div className="brand-title-wrap">
-            <span className="brand-title">RimDock</span>
-            {paths.gameVersionShort && (
-              <span className="version-pill" title={paths.gameVersionFull || undefined}>
-                RimWorld {paths.gameVersionShort}
-              </span>
-            )}
-            <span className="stats-chip">
-              <strong>{activeMods.length}</strong> Active / <strong>{mods.length}</strong> Total
-              {scanDurationMs > 0 && (
-                <span style={{ color: "var(--text-muted)" }}>· {scanDurationMs} ms</span>
-              )}
-            </span>
-          </div>
+        <div className="top-left">
+          <span className="brand-title">RimDock</span>
+          <span className="top-divider" />
+          <span className="game-version-label" title={paths.gameVersionFull || undefined}>
+            {paths.gameVersionFull
+              ? `RimWorld ${paths.gameVersionFull}`
+              : paths.gameVersionShort
+                ? `RimWorld ${paths.gameVersionShort}`
+                : "RimWorld"}
+          </span>
+          {settings.advancedMode && (
+            <>
+              <span className="top-divider" />
+              <button
+                className={`diag-btn ${
+                  diagnosticCounts.errors > 0
+                    ? "has-errors"
+                    : diagnosticCounts.warnings > 0
+                      ? "has-warnings"
+                      : "clean"
+                }`}
+                onClick={() => setShowAllDiagnostics((v) => !v)}
+                title="View all active load-order diagnostics"
+              >
+                {diagnosticCounts.errors > 0 ? (
+                  <AlertCircle size={12} />
+                ) : diagnosticCounts.warnings > 0 ? (
+                  <AlertTriangle size={12} />
+                ) : (
+                  <CheckCircle2 size={12} />
+                )}
+                {diagnosticCounts.errors > 0
+                  ? `${diagnosticCounts.errors} err · ${diagnosticCounts.warnings} warn`
+                  : diagnosticCounts.warnings > 0
+                    ? `${diagnosticCounts.warnings} warning${diagnosticCounts.warnings === 1 ? "" : "s"}`
+                    : "Order OK"}
+              </button>
+            </>
+          )}
         </div>
 
-        <div className="actions-group">
-          <button
-            className="btn btn-primary"
-            disabled={loading || busyAction !== null}
-            onClick={handleAutoSort}
-            title="Sort active mods using enabled rule layers"
-          >
-            <Sparkles size={14} />
-            {busyAction === "sort" ? "Sorting..." : "Auto-Sort"}
-          </button>
+        <div className="top-right">
+          {!settings.advancedMode && (
+            <>
+              <button
+                className="btn"
+                disabled={loading || busyAction !== null}
+                onClick={handleSort}
+                title="Sort active mods"
+              >
+                <ArrowUpDown size={13} />
+                {busyAction === "sort" ? "Sorting..." : "Sort"}
+              </button>
+
+              <button
+                className={`btn ${isDirty ? "btn-save-dirty" : ""}`}
+                disabled={loading || busyAction !== null}
+                onClick={handleSave}
+                title="Save ModsConfig.xml (Ctrl+S)"
+              >
+                <Save size={13} />
+                {busyAction === "save" ? "Saving..." : isDirty ? "Save*" : "Save"}
+              </button>
+
+              <button
+                className="btn btn-primary"
+                disabled={loading}
+                onClick={() => handleLaunch()}
+                title="Launch RimWorld"
+              >
+                <Play size={13} /> Run
+              </button>
+            </>
+          )}
 
           <button
-            className={`btn ${isDirty ? "btn-save-dirty" : ""}`}
-            disabled={loading || busyAction !== null}
-            onClick={handleSave}
-            title="Atomically save ModsConfig.xml (creates automatic rolling backup)"
-          >
-            <Save size={14} />
-            {busyAction === "save" ? "Saving..." : isDirty ? "Save*" : "Save"}
-          </button>
-
-          <button
-            className="btn btn-launch"
+            className="btn"
             disabled={loading}
-            onClick={handleLaunch}
-            title="Launch RimWorld"
+            onClick={() => runScan(true)}
+            title="Rescan installed mods and ModsConfig.xml"
           >
-            <Play size={14} /> Launch RimWorld
+            <RefreshCw size={13} className={loading ? "spin" : ""} /> Refresh
           </button>
 
-          <div className="mode-toggle" role="group" aria-label="Interface Mode">
+          <span className="top-divider" />
+
+          <div className="mode-switch" role="group" aria-label="Interface Mode">
             <button
-              className={`mode-toggle-btn ${!settings.advancedMode ? "active" : ""}`}
+              className={`mode-switch-btn ${!settings.advancedMode ? "active" : ""}`}
               onClick={() => handleToggleMode(false)}
             >
               Simple
             </button>
             <button
-              className={`mode-toggle-btn ${settings.advancedMode ? "active" : ""}`}
+              className={`mode-switch-btn ${settings.advancedMode ? "active" : ""}`}
               onClick={() => handleToggleMode(true)}
             >
               Advanced
@@ -560,129 +726,14 @@ export default function App() {
         </div>
       </header>
 
-      {/* Advanced Mode Utility Strip */}
-      {settings.advancedMode && (
-        <div className="advanced-strip">
-          <div className="advanced-strip-left">
-            <button className="btn btn-sm" onClick={() => setDrawerOpen(true)}>
-              <Database size={13} /> Rule Sources & Paths
-            </button>
-            <button className="btn btn-sm" onClick={() => setProfilesOpen(true)}>
-              <Layers size={13} /> Profiles & Import/Export
-            </button>
-            <button className="btn btn-sm" onClick={() => setBackupsOpen(true)}>
-              <History size={13} /> Backups
-            </button>
-            <button
-              className="btn btn-sm"
-              disabled={loading}
-              onClick={() => runScan(true)}
-            >
-              <RefreshCw size={13} /> Rescan
-            </button>
-            {paths.configDir && (
-              <button
-                className="btn btn-sm"
-                onClick={() => openFolder(paths.configDir!)}
-              >
-                <FolderOpen size={13} /> Config Folder
-              </button>
-            )}
-          </div>
-
-          <div className="advanced-strip-right">
-            {diagnosticCounts.errors > 0 && (
-              <button
-                className="diag-summary-pill err"
-                onClick={() => setShowAllDiagnostics(true)}
-              >
-                <AlertCircle size={12} /> {diagnosticCounts.errors} Error
-                {diagnosticCounts.errors === 1 ? "" : "s"}
-              </button>
-            )}
-            {diagnosticCounts.warnings > 0 && (
-              <button
-                className="diag-summary-pill warn"
-                onClick={() => setShowAllDiagnostics(true)}
-              >
-                <AlertTriangle size={12} /> {diagnosticCounts.warnings} Warning
-                {diagnosticCounts.warnings === 1 ? "" : "s"}
-              </button>
-            )}
-            {diagnosticCounts.errors === 0 && diagnosticCounts.warnings === 0 && (
-              <button
-                className="diag-summary-pill clean"
-                onClick={() => setShowAllDiagnostics(true)}
-              >
-                <CheckCircle2 size={12} /> Clean Order
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Main Workspace */}
-      <main className={`workspace ${settings.advancedMode ? "advanced" : ""}`}>
-        <ModColumn
-          kind="inactive"
-          title="Inactive"
-          items={filteredInactive}
-          totalCount={inactiveAll.length}
-          search={inactiveSearch}
-          onSearchChange={setInactiveSearch}
-          filter={inactiveFilter}
-          onFilterChange={setInactiveFilter}
-          selectedIds={selectedIds}
-          inspectedId={inspectedId}
-          userRules={userRules}
-          gameVersionShort={paths.gameVersionShort}
-          onSelect={(ids, primary) => {
-            setSelectedIds(ids);
-            if (primary) {
-              setInspectedId(primary);
-              setShowAllDiagnostics(false);
-            }
-          }}
-          onTransfer={(ids) => handleActivateIds(ids)}
-          onContextMenu={handleContextMenu}
-        />
-
-        <ModColumn
-          kind="active"
-          title="Active"
-          items={filteredActive}
-          totalCount={activeAll.length}
-          search={activeSearch}
-          onSearchChange={setActiveSearch}
-          filter={activeFilter}
-          onFilterChange={setActiveFilter}
-          selectedIds={selectedIds}
-          inspectedId={inspectedId}
-          userRules={userRules}
-          gameVersionShort={paths.gameVersionShort}
-          onSelect={(ids, primary) => {
-            setSelectedIds(ids);
-            if (primary) {
-              setInspectedId(primary);
-              setShowAllDiagnostics(false);
-            }
-          }}
-          onTransfer={(ids, insertAt) => {
-            // If coming from Inactive (drag into Active row), insertAt is set; if double-click/button from Active, deactivate.
-            const fromInactive = ids.some((id) => !activeSet.has(id));
-            if (fromInactive) {
-              handleActivateIds(ids, insertAt);
-            } else {
-              handleDeactivateIds(ids);
-            }
-          }}
-          onReorderActive={handleReorderActive}
-          onContextMenu={handleContextMenu}
-        />
-
-        {settings.advancedMode && (
-          <InspectorPanel
+      {/* Main Workspace: Simple 2-Column vs RimPy 4-Zone Advanced Workbench */}
+      {settings.advancedMode ? (
+        <main className="workspace-advanced">
+          {/* Zone 1: RimPy Left Mod Details & Preview Panel */}
+          <ModDetailsPanel
             inspectedId={inspectedId}
+            previewUrl={previewUrl}
+            requestedTab={requestedDetailsTab}
             modsById={modsById}
             activeMods={activeMods}
             explanations={explanations}
@@ -690,20 +741,202 @@ export default function App() {
             userRules={userRules}
             showAllDiagnostics={showAllDiagnostics}
             onToggleShowAllDiagnostics={setShowAllDiagnostics}
-            onInspectMod={(pkgId) => {
-              setInspectedId(pkgId);
-              setSelectedIds(new Set([pkgId]));
-            }}
+            onInspectMod={focusMod}
             onActivateMod={(pkgId) => handleActivateIds([pkgId])}
             onSaveUserRule={handleSaveUserRule}
             onOpenFolder={openFolder}
             onOpenUrl={openUrl}
             onCopyText={copyText}
           />
-        )}
-      </main>
 
-      {/* Context Menu */}
+          {/* Zone 2: Inactive List */}
+          <ModColumn
+            kind="inactive"
+            title="Inactive"
+            items={filteredInactive}
+            totalCount={inactiveAll.length}
+            search={inactiveSearch}
+            onSearchChange={setInactiveSearch}
+            filter={inactiveFilter}
+            onFilterChange={setInactiveFilter}
+            sortMode={inactiveSortMode}
+            onSortModeChange={setInactiveSortMode}
+            selectedIds={selectedIds}
+            inspectedId={inspectedId}
+            userRules={userRules}
+            gameVersionShort={paths.gameVersionShort}
+            onSelect={(ids, primary) => {
+              setSelectedIds(ids);
+              if (primary) {
+                setInspectedId(primary);
+                setShowAllDiagnostics(false);
+              }
+            }}
+            onTransfer={(ids) => handleActivateIds(ids)}
+            onContextMenu={handleContextMenu}
+          />
+
+          {/* Zone 3: Active List */}
+          <ModColumn
+            kind="active"
+            title="Active"
+            items={filteredActive}
+            totalCount={activeAll.length}
+            search={activeSearch}
+            onSearchChange={setActiveSearch}
+            filter={activeFilter}
+            onFilterChange={setActiveFilter}
+            selectedIds={selectedIds}
+            inspectedId={inspectedId}
+            userRules={userRules}
+            gameVersionShort={paths.gameVersionShort}
+            onSelect={(ids, primary) => {
+              setSelectedIds(ids);
+              if (primary) {
+                setInspectedId(primary);
+                setShowAllDiagnostics(false);
+              }
+            }}
+            onTransfer={(ids, insertAt) => {
+              const fromInactive = ids.some((id) => !activeSet.has(id));
+              if (fromInactive) {
+                handleActivateIds(ids, insertAt);
+              } else {
+                handleDeactivateIds(ids);
+              }
+            }}
+            onReorderActive={handleReorderActive}
+            onContextMenu={handleContextMenu}
+          />
+
+          {/* Zone 4: Far-Right RimPy Vertical Utility Rail */}
+          <ActionRail
+            loading={loading}
+            busyAction={busyAction}
+            isDirty={isDirty}
+            hasConfigDir={Boolean(paths.configDir)}
+            launchArgsCount={settings.launchArgs.length}
+            onSort={handleSort}
+            onSave={handleSave}
+            onRestoreUnsaved={handleRestoreUnsaved}
+            onClearNonCore={handleClearNonCore}
+            onOpenProfiles={() => setProfilesModalTab("profiles")}
+            onOpenFromSave={() => setSavesOpen(true)}
+            onOpenImportExport={() => setProfilesModalTab("export")}
+            onOpenBackups={() => setBackupsOpen(true)}
+            onOpenRuleSources={() => setRulesModalTab("rules")}
+            onOpenPlayerLog={() => setPlayerLogOpen(true)}
+            onOpenSettingsPaths={() => setRulesModalTab("paths")}
+            onOpenConfigFolder={() => paths.configDir && openFolder(paths.configDir)}
+            onLaunch={() => handleLaunch()}
+            onOpenLaunchArgs={() => setLaunchArgsOpen(true)}
+          />
+        </main>
+      ) : (
+        <>
+          <main className="workspace-simple">
+            <ModColumn
+              kind="inactive"
+              title="Inactive"
+              items={filteredInactive}
+              totalCount={inactiveAll.length}
+              search={inactiveSearch}
+              onSearchChange={setInactiveSearch}
+              filter={inactiveFilter}
+              onFilterChange={setInactiveFilter}
+              selectedIds={selectedIds}
+              inspectedId={inspectedId}
+              userRules={userRules}
+              gameVersionShort={paths.gameVersionShort}
+              onSelect={(ids, primary) => {
+                setSelectedIds(ids);
+                if (primary) setInspectedId(primary);
+              }}
+              onTransfer={(ids) => handleActivateIds(ids)}
+              onContextMenu={handleContextMenu}
+            />
+
+            <ModColumn
+              kind="active"
+              title="Active"
+              items={filteredActive}
+              totalCount={activeAll.length}
+              search={activeSearch}
+              onSearchChange={setActiveSearch}
+              filter={activeFilter}
+              onFilterChange={setActiveFilter}
+              selectedIds={selectedIds}
+              inspectedId={inspectedId}
+              userRules={userRules}
+              gameVersionShort={paths.gameVersionShort}
+              onSelect={(ids, primary) => {
+                setSelectedIds(ids);
+                if (primary) setInspectedId(primary);
+              }}
+              onTransfer={(ids, insertAt) => {
+                const fromInactive = ids.some((id) => !activeSet.has(id));
+                if (fromInactive) {
+                  handleActivateIds(ids, insertAt);
+                } else {
+                  handleDeactivateIds(ids);
+                }
+              }}
+              onReorderActive={handleReorderActive}
+              onContextMenu={handleContextMenu}
+            />
+          </main>
+
+          <SimpleDetailStrip
+            inspectedId={inspectedId}
+            mod={inspectedMod}
+            previewUrl={previewUrl}
+            activeIndex={inspectedActiveIdx}
+            issueSeverity={inspectedIssue?.severity ?? null}
+            issueSummary={inspectedIssue?.summary}
+          />
+        </>
+      )}
+
+      {/* Real Native 24px Bottom Status Bar */}
+      <footer className="status-bar">
+        <div className="status-bar-group">
+          <span>{mods.length} mods</span>
+          <span className="status-sep">·</span>
+          <span>{activeMods.length} active</span>
+          <span className="status-sep">·</span>
+          <span className={isDirty ? "status-dirty" : "status-ok"}>
+            {isDirty ? "Unsaved changes" : "Saved"}
+          </span>
+        </div>
+
+        <div className="status-bar-group">
+          <span>DB: {activeDbSummary}</span>
+          {diagnosticCounts.errors > 0 && (
+            <>
+              <span className="status-sep">·</span>
+              <span className="status-err">
+                {diagnosticCounts.errors} error{diagnosticCounts.errors === 1 ? "" : "s"}
+              </span>
+            </>
+          )}
+          {diagnosticCounts.warnings > 0 && (
+            <>
+              <span className="status-sep">·</span>
+              <span style={{ color: "var(--warn)" }}>
+                {diagnosticCounts.warnings} warning{diagnosticCounts.warnings === 1 ? "" : "s"}
+              </span>
+            </>
+          )}
+          {scanDurationMs > 0 && (
+            <>
+              <span className="status-sep">·</span>
+              <span className="mono">{scanDurationMs} ms</span>
+            </>
+          )}
+        </div>
+      </footer>
+
+      {/* Native Right-Click Context Menu */}
       {contextMenu && (
         <div
           className="context-menu"
@@ -721,8 +954,15 @@ export default function App() {
               setContextMenu(null);
             }}
           >
-            <ArrowLeftRight size={13} />
-            {contextMenu.column === "inactive" ? "Activate Mod" : "Deactivate Mod"}
+            {contextMenu.column === "inactive" ? (
+              <>
+                <ArrowLeftRight size={13} /> Activate Mod
+              </>
+            ) : (
+              <>
+                <Trash2 size={13} /> Remove from Active
+              </>
+            )}
           </button>
 
           {!settings.advancedMode && (
@@ -734,7 +974,7 @@ export default function App() {
                 setContextMenu(null);
               }}
             >
-              <Database size={13} /> Inspect Rules (Advanced)
+              <Database size={13} /> Inspect in Advanced Mode
             </button>
           )}
 
@@ -748,7 +988,7 @@ export default function App() {
                 setContextMenu(null);
               }}
             >
-              <FolderOpen size={13} /> Open Mod Folder
+              <FolderOpen size={13} /> Open Folder
             </button>
           )}
 
@@ -764,7 +1004,7 @@ export default function App() {
                 setContextMenu(null);
               }}
             >
-              <ExternalLink size={13} /> Open Steam Workshop Page
+              <ExternalLink size={13} /> Open Steam Workshop
             </button>
           )}
 
@@ -773,12 +1013,12 @@ export default function App() {
             onClick={() => {
               copyText(
                 contextMenu.item.modInfo?.rawPackageId ?? contextMenu.item.packageId,
-                "Package ID"
+                "PackageId"
               );
               setContextMenu(null);
             }}
           >
-            <Copy size={13} /> Copy Package ID
+            <Copy size={13} /> Copy PackageId
           </button>
 
           {settings.advancedMode &&
@@ -790,14 +1030,18 @@ export default function App() {
                 <button
                   className="context-item"
                   onClick={() => {
-                    const cur = userRules[contextMenu.item.packageId] ?? {
-                      loadAfter: [],
-                      loadBefore: [],
-                      loadTop: false,
-                      loadBottom: false,
-                      incompatibleWith: [],
-                      comment: null,
-                    };
+                    setInspectedId(contextMenu.item.packageId);
+                    setShowAllDiagnostics(false);
+                    setRequestedDetailsTab({ tab: "rules", nonce: Date.now() });
+                    setContextMenu(null);
+                  }}
+                >
+                  <ArrowUpDown size={13} /> Add Load Before / After Rule
+                </button>
+                <button
+                  className="context-item"
+                  onClick={() => {
+                    const cur = userRules[contextMenu.item.packageId] ?? EMPTY_USER_RULE;
                     handleSaveUserRule(contextMenu.item.packageId, {
                       ...cur,
                       loadTop: !cur.loadTop,
@@ -808,20 +1052,13 @@ export default function App() {
                 >
                   <Pin size={13} />
                   {userRules[contextMenu.item.packageId]?.loadTop
-                    ? "Unpin from Top"
+                    ? "Unpin Top"
                     : "Pin Top (User Rule)"}
                 </button>
                 <button
                   className="context-item"
                   onClick={() => {
-                    const cur = userRules[contextMenu.item.packageId] ?? {
-                      loadAfter: [],
-                      loadBefore: [],
-                      loadTop: false,
-                      loadBottom: false,
-                      incompatibleWith: [],
-                      comment: null,
-                    };
+                    const cur = userRules[contextMenu.item.packageId] ?? EMPTY_USER_RULE;
                     handleSaveUserRule(contextMenu.item.packageId, {
                       ...cur,
                       loadBottom: !cur.loadBottom,
@@ -832,7 +1069,7 @@ export default function App() {
                 >
                   <Pin size={13} />
                   {userRules[contextMenu.item.packageId]?.loadBottom
-                    ? "Unpin from Bottom"
+                    ? "Unpin Bottom"
                     : "Pin Bottom (User Rule)"}
                 </button>
               </>
@@ -840,23 +1077,25 @@ export default function App() {
         </div>
       )}
 
-      {/* Drawers & Modals */}
-      {drawerOpen && (
+      {/* Modals */}
+      {rulesModalTab && (
         <RuleSourcesDrawer
+          initialTab={rulesModalTab}
           settings={settings}
           paths={paths}
           status={ruleDbStatus}
-          onClose={() => setDrawerOpen(false)}
+          onClose={() => setRulesModalTab(null)}
           onSaveSettings={handleSaveSettings}
           onSyncOpenDbs={handleSyncOpenDbs}
           onOpenUrl={openUrl}
         />
       )}
 
-      {profilesOpen && (
+      {profilesModalTab && (
         <ProfilesModal
+          initialTab={profilesModalTab}
           activeMods={activeMods}
-          onClose={() => setProfilesOpen(false)}
+          onClose={() => setProfilesModalTab(null)}
           onApplyModList={(nextMods, label) => {
             updateActiveMods(nextMods);
             notify(`${label}. Click Save to write ModsConfig.xml.`, "success");
@@ -872,14 +1111,50 @@ export default function App() {
             setActiveMods(cfg.activeMods);
             setSavedActiveMods(cfg.activeMods);
             scheduleAnalyze(cfg.activeMods);
-            notify(`Restored ${fileName} (${cfg.activeMods.length} mods).`, "success");
+            notify(`Restored ${fileName} (${cfg.activeMods.length} active mods).`, "success");
           }}
           onNotify={notify}
         />
       )}
 
-      {/* Toasts */}
-      <div className="toast-container">
+      {savesOpen && (
+        <SavesModal
+          activeMods={activeMods}
+          modsById={modsById}
+          onClose={() => setSavesOpen(false)}
+          onApplyModList={(nextMods, label) => {
+            updateActiveMods(nextMods);
+            notify(`${label}. Click Save to write ModsConfig.xml.`, "success");
+          }}
+          onNotify={notify}
+        />
+      )}
+
+      {playerLogOpen && (
+        <PlayerLogModal
+          modsById={modsById}
+          onClose={() => setPlayerLogOpen(false)}
+          onJumpToMod={focusMod}
+          onOpenLogFile={openFolder}
+          onNotify={notify}
+        />
+      )}
+
+      {launchArgsOpen && (
+        <LaunchArgsModal
+          launchArgs={settings.launchArgs}
+          gameExecutable={paths.gameExecutable}
+          onClose={() => setLaunchArgsOpen(false)}
+          onSaveArgs={handleSaveLaunchArgs}
+          onSaveAndLaunch={async (args) => {
+            await handleSaveLaunchArgs(args);
+            await handleLaunch(args);
+          }}
+        />
+      )}
+
+      {/* Subtle Native Toasts */}
+      <div className="toast-stack" aria-live="polite">
         {toasts.map((t) => (
           <div key={t.id} className={`toast ${t.kind}`}>
             {t.message}

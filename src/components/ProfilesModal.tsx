@@ -4,6 +4,7 @@ import { api } from "../api";
 import type { ModProfile } from "../types";
 
 interface ProfilesModalProps {
+  initialTab?: "profiles" | "export" | "import";
   activeMods: string[];
   onClose: () => void;
   onApplyModList: (mods: string[], label: string) => void;
@@ -11,12 +12,13 @@ interface ProfilesModalProps {
 }
 
 export const ProfilesModal: React.FC<ProfilesModalProps> = ({
+  initialTab = "profiles",
   activeMods,
   onClose,
   onApplyModList,
   onNotify,
 }) => {
-  const [tab, setTab] = useState<"profiles" | "export" | "import">("profiles");
+  const [tab, setTab] = useState<"profiles" | "export" | "import">(initialTab);
   const [profiles, setProfiles] = useState<ModProfile[]>([]);
   const [profileName, setProfileName] = useState("");
   const [exportFormat, setExportFormat] = useState<"xml" | "json">("xml");
@@ -113,30 +115,30 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
     <div className="overlay-backdrop" onClick={onClose}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <Layers size={16} color="var(--accent-cyan)" />
-            <span className="modal-title">Profiles & Import / Export</span>
+          <div className="modal-title">
+            <Layers size={14} />
+            <span>Profiles &amp; Import / Export</span>
           </div>
           <button className="btn btn-icon btn-ghost" onClick={onClose} aria-label="Close">
-            <X size={16} />
+            <X size={14} />
           </button>
         </div>
 
-        <div className="inspector-tabs">
+        <div className="tab-strip">
           <button
-            className={`inspector-tab ${tab === "profiles" ? "active" : ""}`}
+            className={`tab-btn ${tab === "profiles" ? "active" : ""}`}
             onClick={() => setTab("profiles")}
           >
             Named Profiles ({profiles.length})
           </button>
           <button
-            className={`inspector-tab ${tab === "export" ? "active" : ""}`}
+            className={`tab-btn ${tab === "export" ? "active" : ""}`}
             onClick={() => setTab("export")}
           >
             Export XML / JSON
           </button>
           <button
-            className={`inspector-tab ${tab === "import" ? "active" : ""}`}
+            className={`tab-btn ${tab === "import" ? "active" : ""}`}
             onClick={() => setTab("import")}
           >
             Import Modlist
@@ -146,7 +148,7 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
         <div className="modal-body">
           {tab === "profiles" && (
             <>
-              <div style={{ display: "flex", gap: 8 }}>
+              <div style={{ display: "flex", gap: 6 }}>
                 <input
                   type="text"
                   className="text-input"
@@ -160,26 +162,26 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
                   disabled={!profileName.trim() || busy}
                   onClick={handleSaveProfile}
                 >
-                  <Save size={14} /> Save Current ({activeMods.length})
+                  <Save size={13} /> Save Current ({activeMods.length})
                 </button>
               </div>
 
               {profiles.length === 0 ? (
-                <div className="empty-list" style={{ padding: 32 }}>
-                  No saved profiles yet. Save your current active modlist above to switch between
-                  playthroughs effortlessly.
+                <div className="empty-list" style={{ padding: 28 }}>
+                  No saved profiles yet. Save your active modlist above to switch playthroughs
+                  quickly.
                 </div>
               ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   {profiles.map((p) => (
-                    <div key={p.name} className="switch-row">
+                    <div key={p.name} className="list-row-card">
                       <div>
                         <div style={{ fontWeight: 600 }}>{p.name}</div>
-                        <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                        <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>
                           {p.modCount} mods · Updated {new Date(p.updatedAt).toLocaleString()}
                         </div>
                       </div>
-                      <div style={{ display: "flex", gap: 6 }}>
+                      <div style={{ display: "flex", gap: 5 }}>
                         <button
                           className="btn btn-sm btn-primary"
                           onClick={() => {
@@ -205,8 +207,15 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
 
           {tab === "export" && (
             <>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                <div style={{ display: "flex", gap: 6 }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: "flex", gap: 5 }}>
                   <button
                     className={`btn btn-sm ${exportFormat === "xml" ? "btn-primary" : ""}`}
                     onClick={() => setExportFormat("xml")}
@@ -220,7 +229,7 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
                     RimDock JSON
                   </button>
                 </div>
-                <div style={{ display: "flex", gap: 6 }}>
+                <div style={{ display: "flex", gap: 5 }}>
                   <button
                     className="btn btn-sm"
                     onClick={() => {
@@ -241,9 +250,16 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
 
           {tab === "import" && (
             <>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                  Paste a RimPy XML, RimWorld ModsConfig.xml, or JSON modlist, or choose a file:
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                }}
+              >
+                <span style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                  Paste a RimPy XML, RimWorld ModsConfig.xml, or JSON modlist, or load a file:
                 </span>
                 <label className="btn btn-sm" style={{ cursor: "pointer" }}>
                   <Upload size={12} /> Load File

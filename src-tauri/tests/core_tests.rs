@@ -2,11 +2,17 @@ use rimdock_lib::config_io::{
     delete_profile, export_modlist_string, import_modlist_string, list_backups, list_profiles,
     read_mods_config, restore_backup, save_profile, write_mods_config_atomic,
 };
-use rimdock_lib::models::{
-    DiagnosticKind, ModDependency, ModInfo, ModSource, ModsConfigData, PathConfig, PathOverrides,
-    RuleDbSettings, RuleSource, UserModRule,
+use rimdock_lib::diagnostics_io::{
+    analyze_player_log_reader, base64_encode, list_save_files, read_mod_preview_data_url,
+    read_save_modlist,
 };
-use rimdock_lib::paths::{detect_paths, parse_library_folders_vdf};
+use rimdock_lib::models::{
+    DiagnosticKind, LogIssueCategory, ModDependency, ModInfo, ModSource, ModsConfigData,
+    PathConfig, PathOverrides, RuleDbSettings, RuleSource, UserModRule,
+};
+use rimdock_lib::paths::{
+    detect_paths, find_player_log_in_user_dir, find_rimworld_executable, parse_library_folders_vdf,
+};
 use rimdock_lib::rules_db::{
     databases_dir, load_all_rule_databases, parse_community_rules_json, parse_steam_db_json,
     save_user_rules,
@@ -48,6 +54,7 @@ fn make_mod(
         incompatible_with: Vec::new(),
         supported_for_game_version: true,
         has_duplicate_install: false,
+        duplicate_paths: Vec::new(),
     }
 }
 
@@ -174,6 +181,9 @@ fn about_xml_parsing_version_keyed_and_malformed_resilience() {
         workshop_dir: Some(ws_dir.to_string_lossy().to_string()),
         config_dir: None,
         mods_config_path: None,
+        saves_dir: None,
+        player_log_path: None,
+        game_executable: None,
         rimpy_db_dir: Some(ws_dir.join("1847679158").to_string_lossy().to_string()),
         game_version_full: Some("1.6.0".to_string()),
         game_version_short: Some("1.6".to_string()),
@@ -256,6 +266,9 @@ fn layered_rule_db_merging_rimpy_community_and_user_rules() {
         workshop_dir: None,
         config_dir: None,
         mods_config_path: None,
+        saves_dir: None,
+        player_log_path: None,
+        game_executable: None,
         rimpy_db_dir: Some(rimpy_dir.to_string_lossy().to_string()),
         game_version_full: Some("1.6.0".to_string()),
         game_version_short: Some("1.6".to_string()),
@@ -310,6 +323,9 @@ fn tiered_topological_sort_diagnostics_and_cycle_breaking() {
         workshop_dir: None,
         config_dir: None,
         mods_config_path: None,
+        saves_dir: None,
+        player_log_path: None,
+        game_executable: None,
         rimpy_db_dir: None,
         game_version_full: Some("1.7.0".to_string()),
         game_version_short: Some("1.7".to_string()),
@@ -570,4 +586,166 @@ fn live_rimworld_readonly_benchmark() {
         err_count,
         warn_count,
     );
+}
+
+#[test]
+fn rimworld_17_exe_and_player_log_detection() {
+    let tmp = TempDir::new().unwrap();
+
+    // 1. RimWorld 1.7 executable (RimWorld.exe) should take precedence when present.
+    let dir_17 = tmp.path().join("rw17");
+    fs::create_dir_all(&dir_17).unwrap();
+    #[cfg(target_os = "windows")]
+    {
+        fs::write(dir_17.join("RimWorld.exe"), b"MZ").unwrap();
+        let found = find_rimworld_executable(&dir_17).expect("should detect RimWorld.exe");
+        assert_eq!(found.file_name().unwrap(), "RimWorld.exe");
+
+        // Legacy 1.6 executable (RimWorldWin64.exe) fallback.
+        let dir_16 = tmp.path().join("rw16");
+        fs::create_dir_all(&dir_16).unwrap();
+        fs::write(dir_16.join("RimWorldWin64.exe"), b"MZ").unwrap();
+        let found_16 = find_rimworld_executable(&dir_16).expect("should detect RimWorldWin64.exe");
+        assert_eq!(found_16.file_name().unwrap(), "RimWorldWin64.exe");
+    }
+
+    // 2. RimWorld 1.7 Logs/Player.log vs legacy Player.log detection.
+    let user_legacy = tmp.path().join("user_legacy");
+    fs::create_dir_all(&user_legacy).unwrap();
+    fs::write(user_legacy.join("Player.log"), b"legacy").unwrap();
+    let legacy_log = find_player_log_in_user_dir(&user_legacy).expect("should find legacy Player.log");
+    assert!(legacy_log.ends_with("Player.log"));
+
+    let user_17 = tmp.path().join("user_17");
+    fs::create_dir_all(user_17.join("Logs")).unwrap();
+    fs::write(user_17.join("Player.log"), b"old").unwrap();
+    fs::write(user_17.join("Logs").join("Player.log"), b"waylith").unwrap();
+    let log_17 = find_player_log_in_user_dir(&user_17).expect("should find Logs/Player.log");
+    assert!(log_17.ends_with(Path::new("Logs").join("Player.log")));
+}
+
+#[test]
+fn save_rws_header_streaming_and_diff_calculation() {
+    let tmp = TempDir::new().unwrap();
+    let saves_dir = tmp.path().join("Saves");
+    fs::create_dir_all(&saves_dir).unwrap();
+
+    // Simulate a large .rws save where <game> contains massive/malformed body that must never be parsed.
+    let save_content = r#"<?xml version="1.0" encoding="utf-8"?>
+<savegame>
+  <meta>
+    <gameVersion>1.7.5028 rev893</gameVersion>
+    <modIds>
+      <li>Brrainz.Harmony</li>
+      <li>Ludeon.RimWorld</li>
+      <li>Author.SavedOnly</li>
+      <li>Author.MissingMod</li>
+    </modIds>
+    <modNames>
+      <li>Harmony</li>
+      <li>Core</li>
+      <li>Saved Only</li>
+      <li>Missing Mod</li>
+    </modNames>
+  </meta>
+  <game>
+    <world><unclosed_huge_body>
+"#;
+    let save_path = saves_dir.join("1.7#§#Colony Alpha.rws");
+    fs::write(&save_path, save_content).unwrap();
+
+    let listed = list_save_files(&saves_dir);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].display_name, "Colony Alpha");
+
+    let current_active = vec![
+        "ludeon.rimworld".to_string(),
+        "brrainz.harmony".to_string(),
+        "author.activeonly".to_string(),
+    ];
+    let installed: std::collections::HashSet<String> = [
+        "brrainz.harmony",
+        "ludeon.rimworld",
+        "author.savedonly",
+        "author.activeonly",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+
+    let res = read_save_modlist(&save_path, &current_active, &installed).unwrap();
+    assert_eq!(res.game_version.as_deref(), Some("1.7.5028 rev893"));
+    assert_eq!(res.mod_ids.len(), 4);
+    assert_eq!(res.added, vec!["author.savedonly", "author.missingmod"]);
+    assert_eq!(res.removed, vec!["author.activeonly"]);
+    assert_eq!(res.missing_locally, vec!["author.missingmod"]);
+    assert_eq!(res.reordered_count, 2); // harmony and core swapped order
+}
+
+#[test]
+fn player_log_analyzer_extracts_culprits_and_links_mods() {
+    let sample_log = r#"=== Waylith log ===
+Version:   1.7.5028.893
+2026-12-15 22:21:37.646 ERROR [Verse] Tried loading mod with the same packageId multiple times: Torann.ARimworldOfMagic. Ignoring the duplicates.
+2026-12-15 22:21:44.410 ERROR [Verse] ReflectionTypeLoadException getting types in assembly TorannMagic: failed
+2026-12-15 22:22:13.381 ERROR [Verse] [Likely: XML Extensions] Exception loading def from file Things_Bad.xml: bad xml
+2026-12-15 22:22:25.671 ERROR [Verse] [Likely: XML Extensions] [Progression] Error patching def
+2026-12-15 22:22:26.000 ERROR [Verse] [Likely: XML Extensions] [Progression] Error patching def 2
+2026-12-15 22:30:04.487 ERROR [Verse] Exception spawning loaded thing null: NullReferenceException
+2026-12-15 22:30:04.632 ERROR [Verse] Exception spawning loaded thing null: NullReferenceException
+2026-12-15 22:30:05.293 ERROR [Verse] [Likely: Simple FX: Smoke] Exception spawning loaded thing FueledStove
+"#;
+
+    let mods = vec![
+        make_mod("torann.arimworldofmagic", "A RimWorld of Magic", ModSource::Workshop, false, false),
+        make_mod("imranfish.xmlextensions", "XML Extensions", ModSource::Workshop, false, false),
+        make_mod("owlchemist.simplefx.smoke2", "Simple FX: Smoke", ModSource::Workshop, false, false),
+    ];
+
+    let analysis = analyze_player_log_reader(
+        std::io::Cursor::new(sample_log.as_bytes()),
+        "Logs\\Player.log".to_string(),
+        sample_log.len() as u64,
+        None,
+        &mods,
+    )
+    .unwrap();
+
+    assert_eq!(analysis.game_version.as_deref(), Some("1.7.5028.893"));
+    assert_eq!(analysis.duplicate_package_ids, vec!["Torann.ARimworldOfMagic"]);
+    assert_eq!(analysis.failed_assemblies, vec!["TorannMagic"]);
+    assert_eq!(analysis.error_lines, 8);
+    assert!(analysis.culprits.iter().any(|c| {
+        c.category == LogIssueCategory::AssemblyLoadError
+            && c.label == "TorannMagic"
+            && c.matched_package_id.as_deref() == Some("torann.arimworldofmagic")
+    }));
+    assert!(analysis.culprits.iter().any(|c| {
+        c.category == LogIssueCategory::ModError
+            && c.label == "XML Extensions"
+            && c.count == 2
+            && c.matched_package_id.as_deref() == Some("imranfish.xmlextensions")
+    }));
+    assert!(analysis.culprits.iter().any(|c| {
+        c.category == LogIssueCategory::RuntimeError
+            && c.label == "Simple FX: Smoke"
+            && c.matched_package_id.as_deref() == Some("owlchemist.simplefx.smoke2")
+    }));
+}
+
+#[test]
+fn mod_preview_base64_and_size_safety() {
+    assert_eq!(base64_encode(b"RimDock"), "UmltRG9jaw==");
+
+    let tmp = TempDir::new().unwrap();
+    let mod_dir = tmp.path().join("my_mod");
+    fs::create_dir_all(mod_dir.join("About")).unwrap();
+    // Minimal PNG header bytes.
+    let png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+    fs::write(mod_dir.join("About").join("Preview.png"), png_bytes).unwrap();
+
+    let url = read_mod_preview_data_url(&mod_dir)
+        .unwrap()
+        .expect("should return preview data URL");
+    assert!(url.starts_with("data:image/png;base64,"));
 }

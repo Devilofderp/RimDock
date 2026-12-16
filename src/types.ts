@@ -27,7 +27,9 @@ export type DiagnosticKind =
   | "missingMod"
   | "duplicatePackageId";
 
-export type QuickFilter = "all" | "dlc" | "outdated" | "issues";
+export type QuickFilter = "all" | "dlc" | "outdated" | "issues" | "duplicates";
+
+export type InactiveSortMode = "name" | "author" | "folder";
 
 export interface ModDependency {
   packageId: string;
@@ -58,6 +60,7 @@ export interface ModInfo {
   incompatibleWith: string[];
   supportedForGameVersion: boolean;
   hasDuplicateInstall: boolean;
+  duplicatePaths?: string[];
 }
 
 export interface PathConfig {
@@ -68,6 +71,9 @@ export interface PathConfig {
   workshopDir?: string | null;
   configDir?: string | null;
   modsConfigPath?: string | null;
+  savesDir?: string | null;
+  playerLogPath?: string | null;
+  gameExecutable?: string | null;
   rimpyDbDir?: string | null;
   gameVersionFull?: string | null;
   gameVersionShort?: string | null;
@@ -118,6 +124,7 @@ export interface AppSettings {
   pathOverrides: PathOverrides;
   ruleDb: RuleDbSettings;
   maxBackups: number;
+  launchArgs: string[];
 }
 
 export interface SortEdge {
@@ -193,4 +200,54 @@ export interface ModsConfigData {
   version: string;
   activeMods: string[];
   knownExpansions: string[];
+}
+
+export interface SaveFileInfo {
+  fileName: string;
+  displayName: string;
+  path: string;
+  modifiedAt: string;
+  sizeBytes: number;
+}
+
+export interface SaveModlistResult {
+  fileName: string;
+  gameVersion?: string | null;
+  modIds: string[];
+  modNames: string[];
+  added: string[];
+  removed: string[];
+  missingLocally: string[];
+  reorderedCount: number;
+}
+
+export type LogIssueCategory =
+  | "assemblyLoadError"
+  | "defLoadError"
+  | "modError"
+  | "runtimeError"
+  | "duplicatePackageId"
+  | "otherError";
+
+export interface LogCulpritSummary {
+  label: string;
+  matchedPackageId?: string | null;
+  category: LogIssueCategory;
+  count: number;
+  sampleMessage: string;
+  firstLine: number;
+}
+
+export interface PlayerLogAnalysis {
+  logPath: string;
+  fileSizeBytes: number;
+  modifiedAt?: string | null;
+  gameVersion?: string | null;
+  totalLines: number;
+  errorLines: number;
+  warningLines: number;
+  duplicatePackageIds: string[];
+  failedAssemblies: string[];
+  culprits: LogCulpritSummary[];
+  recentErrors: string[];
 }
