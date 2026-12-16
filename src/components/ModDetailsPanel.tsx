@@ -13,6 +13,7 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
+import { getSimpleIssuesForMod } from "../utils/simpleDiagnostics";
 import type {
   DiagnosticIssue,
   ModInfo,
@@ -22,6 +23,8 @@ import type {
 } from "../types";
 
 interface ModDetailsPanelProps {
+  advancedMode: boolean;
+  gameVersionShort?: string | null;
   inspectedId: string | null;
   previewUrl: string | null;
   requestedTab?: { tab: "description" | "rules" | "issues"; nonce: number } | null;
@@ -59,6 +62,8 @@ const EMPTY_USER_RULE: UserModRule = {
 };
 
 export const ModDetailsPanel: React.FC<ModDetailsPanelProps> = ({
+  advancedMode,
+  gameVersionShort,
   inspectedId,
   previewUrl,
   requestedTab,
@@ -97,9 +102,25 @@ export const ModDetailsPanel: React.FC<ModDetailsPanelProps> = ({
   const modDiagnostics = useMemo(() => {
     if (!inspectedId) return [];
     return diagnostics.filter(
-      (d) => d.packageId === inspectedId || d.targetPackageId === inspectedId
+      (d) =>
+        d.packageId === inspectedId ||
+        ((d.kind === "incompatible" || d.kind === "loadOrderViolation") &&
+          d.targetPackageId === inspectedId)
     );
   }, [diagnostics, inspectedId]);
+
+  const simpleIssues = useMemo(
+    () =>
+      getSimpleIssuesForMod(
+        inspectedId,
+        mod,
+        diagnostics,
+        modsById,
+        activeSet,
+        gameVersionShort
+      ),
+    [inspectedId, mod, diagnostics, modsById, activeSet, gameVersionShort]
+  );
 
   const candidateTargets = useMemo(() => {
     const q = targetSearch.trim().toLowerCase();
@@ -179,8 +200,8 @@ export const ModDetailsPanel: React.FC<ModDetailsPanelProps> = ({
     }
   };
 
-  // All-Diagnostics view when user clicks the header diagnostics counter
-  if (showAllDiagnostics) {
+  // All-Diagnostics view when user clicks the header diagnostics counter (Advanced Mode only)
+  if (advancedMode && showAllDiagnostics) {
     return (
       <section className="pane">
         <div className="pane-header">
@@ -332,26 +353,30 @@ export const ModDetailsPanel: React.FC<ModDetailsPanelProps> = ({
           <span className="meta-v-text">{mod?.author ?? "—"}</span>
         </span>
 
-        <span className="meta-k">PackageId</span>
-        <span className="meta-v">
-          <span
-            className="meta-v-text mono"
-            title={mod?.rawPackageId ?? inspectedId ?? ""}
-          >
-            {mod?.rawPackageId ?? inspectedId ?? "—"}
-          </span>
-          {inspectedId && (
-            <button
-              className="inline-icon-btn"
-              onClick={() =>
-                onCopyText(mod?.rawPackageId ?? inspectedId, "Package ID")
-              }
-              title="Copy PackageId"
-            >
-              <Copy size={11} />
-            </button>
-          )}
-        </span>
+        {advancedMode && (
+          <>
+            <span className="meta-k">PackageId</span>
+            <span className="meta-v">
+              <span
+                className="meta-v-text mono"
+                title={mod?.rawPackageId ?? inspectedId ?? ""}
+              >
+                {mod?.rawPackageId ?? inspectedId ?? "—"}
+              </span>
+              {inspectedId && (
+                <button
+                  className="inline-icon-btn"
+                  onClick={() =>
+                    onCopyText(mod?.rawPackageId ?? inspectedId, "Package ID")
+                  }
+                  title="Copy PackageId"
+                >
+                  <Copy size={11} />
+                </button>
+              )}
+            </span>
+          </>
+        )}
 
         <span className="meta-k">Versions</span>
         <span className="meta-v">
@@ -374,76 +399,121 @@ export const ModDetailsPanel: React.FC<ModDetailsPanelProps> = ({
           </span>
         </span>
 
-        <span className="meta-k">Source</span>
-        <span className="meta-v">
-          <span className="meta-v-text">{inspectedId ? sourceLabel : "—"}</span>
-          {workshopUrl && (
-            <button
-              className="inline-icon-btn"
-              onClick={() => onOpenUrl(workshopUrl)}
-              title="Open Steam Workshop page"
-            >
-              <ExternalLink size={11} />
-            </button>
-          )}
-        </span>
+        {advancedMode && (
+          <>
+            <span className="meta-k">Source</span>
+            <span className="meta-v">
+              <span className="meta-v-text">{inspectedId ? sourceLabel : "—"}</span>
+              {workshopUrl && (
+                <button
+                  className="inline-icon-btn"
+                  onClick={() => onOpenUrl(workshopUrl)}
+                  title="Open Steam Workshop page"
+                >
+                  <ExternalLink size={11} />
+                </button>
+              )}
+            </span>
 
-        <span className="meta-k">Folder</span>
-        <span className="meta-v">
-          <span
-            className="meta-v-text mono"
-            title={mod?.folderPath ?? ""}
-            style={{ color: "var(--text-secondary)" }}
+            <span className="meta-k">Folder</span>
+            <span className="meta-v">
+              <span
+                className="meta-v-text mono"
+                title={mod?.folderPath ?? ""}
+                style={{ color: "var(--text-secondary)" }}
+              >
+                {mod?.folderPath ?? "—"}
+              </span>
+              {mod && (
+                <button
+                  className="inline-icon-btn"
+                  onClick={() => onOpenFolder(mod.folderPath)}
+                  title="Open mod folder in Explorer"
+                >
+                  <FolderOpen size={11} />
+                </button>
+              )}
+            </span>
+          </>
+        )}
+      </div>
+
+      {/* Native Rectangular Tab Strip (Advanced Mode only) */}
+      {advancedMode && (
+        <div className="tab-strip" role="tablist">
+          <button
+            role="tab"
+            aria-selected={tab === "description"}
+            className={`tab-btn ${tab === "description" ? "active" : ""}`}
+            onClick={() => setTab("description")}
           >
-            {mod?.folderPath ?? "—"}
-          </span>
-          {mod && (
-            <button
-              className="inline-icon-btn"
-              onClick={() => onOpenFolder(mod.folderPath)}
-              title="Open mod folder in Explorer"
-            >
-              <FolderOpen size={11} />
-            </button>
-          )}
-        </span>
-      </div>
+            Description
+          </button>
+          <button
+            role="tab"
+            aria-selected={tab === "rules"}
+            className={`tab-btn ${tab === "rules" ? "active" : ""}`}
+            onClick={() => setTab("rules")}
+          >
+            Rules
+          </button>
+          <button
+            role="tab"
+            aria-selected={tab === "issues"}
+            className={`tab-btn ${tab === "issues" ? "active" : ""}`}
+            onClick={() => setTab("issues")}
+          >
+            Issues ({issueCount})
+          </button>
+        </div>
+      )}
 
-      {/* Native Rectangular Tab Strip */}
-      <div className="tab-strip" role="tablist">
-        <button
-          role="tab"
-          aria-selected={tab === "description"}
-          className={`tab-btn ${tab === "description" ? "active" : ""}`}
-          onClick={() => setTab("description")}
-        >
-          Description
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === "rules"}
-          className={`tab-btn ${tab === "rules" ? "active" : ""}`}
-          onClick={() => setTab("rules")}
-        >
-          Rules
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === "issues"}
-          className={`tab-btn ${tab === "issues" ? "active" : ""}`}
-          onClick={() => setTab("issues")}
-        >
-          Issues ({issueCount})
-        </button>
-      </div>
-
-      {/* Scrollable Inner Tab Content */}
+      {/* Scrollable Inner Content */}
       <div className="details-scroll">
         {!inspectedId ? (
           <div className="empty-list">
-            Click any mod in Inactive or Active to inspect its preview, description,
-            sorting rules, and issues.
+            {advancedMode
+              ? "Click any mod in Inactive or Active to inspect its preview, description, sorting rules, and issues."
+              : "Click any mod in Inactive or Active to view its preview and description."}
           </div>
+        ) : !advancedMode ? (
+          <>
+            {simpleIssues.length > 0 && (
+              <div className="simple-issue-list" role="alert">
+                {simpleIssues.map((issue) => (
+                  <div
+                    key={issue.id}
+                    className={`simple-issue-banner ${issue.severity}`}
+                  >
+                    <div className="simple-issue-row">
+                      {issue.severity === "error" ? (
+                        <AlertCircle size={13} className="simple-issue-icon" />
+                      ) : (
+                        <AlertTriangle size={13} className="simple-issue-icon" />
+                      )}
+                      <span className="simple-issue-text">{issue.text}</span>
+                    </div>
+                    {issue.activatableTargetId && (
+                      <div className="simple-issue-actions">
+                        <button
+                          className="btn btn-xs btn-primary"
+                          onClick={() => onActivateMod(issue.activatableTargetId!)}
+                        >
+                          Activate {issue.activatableTargetName}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="desc-text">
+              {mod?.description?.trim()
+                ? mod.description.trim()
+                : "No description provided in About.xml."}
+            </div>
+          </>
         ) : tab === "description" ? (
           <div className="desc-text">
             {mod?.description?.trim()

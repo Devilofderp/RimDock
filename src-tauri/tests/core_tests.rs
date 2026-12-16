@@ -1,10 +1,11 @@
 use rimdock_lib::config_io::{
-    delete_profile, export_modlist_string, import_modlist_string, list_backups, list_profiles,
-    read_mods_config, restore_backup, save_profile, write_mods_config_atomic,
+    delete_profile, export_modlist_string, export_modlist_to_file, import_modlist_from_file,
+    import_modlist_string, list_backups, list_profiles, read_mods_config, restore_backup,
+    save_profile, write_mods_config_atomic,
 };
 use rimdock_lib::diagnostics_io::{
-    analyze_player_log_reader, base64_encode, list_save_files, read_mod_preview_data_url,
-    read_save_modlist,
+    analyze_player_log_file, analyze_player_log_reader, base64_encode, list_save_files,
+    read_mod_preview_data_url, read_save_modlist,
 };
 use rimdock_lib::models::{
     DiagnosticKind, LogIssueCategory, ModDependency, ModInfo, ModSource, ModsConfigData,
@@ -748,4 +749,158 @@ fn mod_preview_base64_and_size_safety() {
         .unwrap()
         .expect("should return preview data URL");
     assert!(url.starts_with("data:image/png;base64,"));
+}
+
+#[test]
+fn modlist_file_export_and_import_roundtrip_xml_rml_json() {
+    let tmp = TempDir::new().unwrap();
+    let cfg = ModsConfigData {
+        version: "1.7.5028 rev893".to_string(),
+        active_mods: vec![
+            "brrainz.harmony".to_string(),
+            "ludeon.rimworld".to_string(),
+            "author.coolmod".to_string(),
+        ],
+        known_expansions: vec!["ludeon.rimworld.royalty".to_string()],
+    };
+    let names = vec![
+        "Harmony".to_string(),
+        "Core".to_string(),
+        "Cool Mod".to_string(),
+    ];
+
+    for (ext, fmt) in [("xml", "xml"), ("rml", "rml"), ("json", "json")] {
+        let out_path = tmp.path().join(format!("modlist.{ext}"));
+        let written = export_modlist_to_file(&out_path, &cfg, &names, fmt).unwrap();
+        assert!(!written.is_empty());
+        let reimported = import_modlist_from_file(&out_path).unwrap();
+        assert_eq!(reimported, cfg.active_mods, "roundtrip failed for {ext}");
+    }
+
+    // Verify UTF-8 BOM handling on imported files.
+    let bom_path = tmp.path().join("bom.rml");
+    let rml_body = export_modlist_to_file(&tmp.path().join("tmp.rml"), &cfg, &names, "rml").unwrap();
+    let mut with_bom = vec![0xEF, 0xBB, 0xBF];
+    with_bom.extend_from_slice(rml_body.as_bytes());
+    fs::write(&bom_path, with_bom).unwrap();
+    assert_eq!(import_modlist_from_file(&bom_path).unwrap(), cfg.active_mods);
+}
+
+#[test]
+fn arbitrary_save_and_log_paths_and_config_dir_override() {
+    let tmp = TempDir::new().unwrap();
+    let user_dir = tmp.path().join("CustomUser");
+    let config_dir = user_dir.join("Config");
+    let saves_dir = user_dir.join("Saves");
+    let logs_dir = user_dir.join("Logs");
+    fs::create_dir_all(&config_dir).unwrap();
+    fs::create_dir_all(&saves_dir).unwrap();
+    fs::create_dir_all(&logs_dir).unwrap();
+    fs::write(logs_dir.join("Player.log"), "Version: 1.7.5028.893\n").unwrap();
+
+    // Test PathOverrides.config_dir drives mods_config_path, saves_dir, and player_log_path.
+    let overrides = PathOverrides {
+        config_dir: Some(config_dir.to_string_lossy().to_string()),
+        ..Default::default()
+    };
+    let detected = detect_paths(&overrides);
+    assert_eq!(
+        detected.config_dir.as_deref(),
+        Some(config_dir.to_string_lossy().as_ref())
+    );
+    assert!(detected
+        .mods_config_path
+        .as_deref()
+        .unwrap()
+        .ends_with("ModsConfig.xml"));
+    assert_eq!(
+        detected.saves_dir.as_deref(),
+        Some(saves_dir.to_string_lossy().as_ref())
+    );
+    assert!(detected
+        .player_log_path
+        .as_deref()
+        .unwrap()
+        .ends_with("Player.log"));
+
+    // Arbitrary .rws save file outside standard Saves directory.
+    let external_save = tmp.path().join("shared-colony.rws");
+    fs::write(
+        &external_save,
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<savegame><meta><gameVersion>1.7.5028</gameVersion><modIds><li>Ludeon.RimWorld</li><li>Author.ModA</li></modIds><modNames><li>Core</li><li>Mod A</li></modNames></meta><game></game></savegame>"#,
+    )
+    .unwrap();
+    let installed: std::collections::HashSet<String> = ["ludeon.rimworld", "author.moda"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let save_res = read_save_modlist(&external_save, &["ludeon.rimworld".to_string()], &installed).unwrap();
+    assert_eq!(save_res.file_name, "shared-colony.rws");
+    assert_eq!(save_res.added, vec!["author.moda"]);
+
+    // Arbitrary Player-prev.log file outside standard Logs directory.
+    let prev_log = tmp.path().join("Player-prev.log");
+    fs::write(
+        &prev_log,
+        "Version: 1.7.5028.893\n2026-12-15 22:00:00.000 ERROR [Verse] [Likely: Mod Alpha] Bad patch\n",
+    )
+    .unwrap();
+    let mods = vec![make_mod("author.moda", "Mod Alpha", ModSource::Workshop, false, false)];
+    let analysis = analyze_player_log_file(&prev_log, &mods).unwrap();
+    assert_eq!(analysis.error_lines, 1);
+    assert_eq!(analysis.culprits.len(), 1);
+    assert_eq!(analysis.culprits[0].matched_package_id.as_deref(), Some("author.moda"));
+}
+
+#[test]
+fn diagnostics_populate_target_display_name_for_incompat_and_missing_dep() {
+    let mut mod_a = make_mod("author.moda", "Alpha Overhaul", ModSource::Workshop, false, false);
+    mod_a.incompatible_with.push("author.modb".to_string());
+    mod_a.dependencies.push(ModDependency {
+        package_id: "author.framework".to_string(),
+        display_name: Some("Shared Framework".to_string()),
+        steam_workshop_url: None,
+        download_url: None,
+    });
+    let mod_b = make_mod("author.modb", "Beta Overhaul", ModSource::Workshop, false, false);
+    let mods = vec![mod_a, mod_b];
+    let active = vec!["author.moda".to_string(), "author.modb".to_string()];
+
+    let tmp = TempDir::new().unwrap();
+    let dbs = load_all_rule_databases(
+        &PathConfig {
+            steam_root: None,
+            game_dir: None,
+            data_dir: None,
+            local_mods_dir: None,
+            workshop_dir: None,
+            config_dir: None,
+            mods_config_path: None,
+            saves_dir: None,
+            player_log_path: None,
+            game_executable: None,
+            rimpy_db_dir: None,
+            game_version_full: None,
+            game_version_short: Some("1.7".to_string()),
+        },
+        tmp.path(),
+    );
+
+    let (_, diagnostics) = analyze_active_mods(&active, &mods, &dbs, &RuleDbSettings::default(), Some("1.7"));
+
+    let incompat = diagnostics
+        .iter()
+        .find(|d| d.kind == DiagnosticKind::Incompatible)
+        .expect("should emit incompatible diagnostic");
+    assert_eq!(incompat.package_id, "author.moda");
+    assert_eq!(incompat.target_package_id.as_deref(), Some("author.modb"));
+    assert_eq!(incompat.target_display_name.as_deref(), Some("Beta Overhaul"));
+
+    let missing_dep = diagnostics
+        .iter()
+        .find(|d| d.kind == DiagnosticKind::MissingDependency)
+        .expect("should emit missing dependency diagnostic");
+    assert_eq!(missing_dep.target_package_id.as_deref(), Some("author.framework"));
+    assert_eq!(missing_dep.target_display_name.as_deref(), Some("Shared Framework"));
 }

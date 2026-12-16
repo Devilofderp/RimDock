@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from "react";
-import { Copy, Download, FolderInput, Layers, Save, Trash2, Upload, X } from "lucide-react";
+import { Copy, FolderInput, FolderOpen, Layers, Save, Trash2, Upload, X } from "lucide-react";
 import { api } from "../api";
 import type { ModProfile } from "../types";
 
 interface ProfilesModalProps {
   initialTab?: "profiles" | "export" | "import";
   activeMods: string[];
+  configDir?: string | null;
   onClose: () => void;
   onApplyModList: (mods: string[], label: string) => void;
   onNotify: (msg: string, kind?: "info" | "success" | "error") => void;
@@ -14,6 +15,7 @@ interface ProfilesModalProps {
 export const ProfilesModal: React.FC<ProfilesModalProps> = ({
   initialTab = "profiles",
   activeMods,
+  configDir,
   onClose,
   onApplyModList,
   onNotify,
@@ -21,7 +23,7 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
   const [tab, setTab] = useState<"profiles" | "export" | "import">(initialTab);
   const [profiles, setProfiles] = useState<ModProfile[]>([]);
   const [profileName, setProfileName] = useState("");
-  const [exportFormat, setExportFormat] = useState<"xml" | "json">("xml");
+  const [exportFormat, setExportFormat] = useState<"xml" | "rml" | "json">("xml");
   const [exportText, setExportText] = useState("");
   const [importText, setImportText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -72,29 +74,53 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
     }
   };
 
-  const handleDownloadExport = () => {
-    const ext = exportFormat === "xml" ? "xml" : "json";
-    const blob = new Blob([exportText], {
-      type: exportFormat === "xml" ? "application/xml" : "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `RimDock-modlist.${ext}`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleSaveExportAs = async () => {
+    setBusy(true);
+    try {
+      const ext = exportFormat;
+      const filterLabel =
+        exportFormat === "xml"
+          ? "RimWorld / RimPy XML"
+          : exportFormat === "rml"
+            ? "RimWorld Modlist (.rml)"
+            : "RimDock JSON";
+      const targetPath = await api.saveFile(
+        "Save Exported Modlist",
+        configDir ?? null,
+        `RimDock-modlist.${ext}`,
+        filterLabel,
+        [ext]
+      );
+      if (!targetPath) return;
+      await api.exportModlistFile(targetPath, exportFormat, activeMods);
+      const fileName = targetPath.split(/[\\/]/).pop() || targetPath;
+      onNotify(`Saved ${activeMods.length} mods to ${fileName}.`, "success");
+    } catch (e) {
+      onNotify(`Save export failed: ${String(e)}`, "error");
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        setImportText(reader.result);
-      }
-    };
-    reader.readAsText(file);
+  const handleImportNativeFile = async () => {
+    setBusy(true);
+    try {
+      const picked = await api.pickFile(
+        "Import Modlist File",
+        configDir ?? null,
+        "RimWorld Modlists",
+        ["xml", "rml", "json", "txt"]
+      );
+      if (!picked) return;
+      const mods = await api.importModlistFile(picked);
+      const fileName = picked.split(/[\\/]/).pop() || picked;
+      onApplyModList(mods, `Imported ${mods.length} mods from ${fileName}`);
+      onClose();
+    } catch (e) {
+      onNotify(`Import failed: ${String(e)}`, "error");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleApplyImport = async () => {
@@ -135,7 +161,7 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
             className={`tab-btn ${tab === "export" ? "active" : ""}`}
             onClick={() => setTab("export")}
           >
-            Export XML / JSON
+            Export (.xml / .rml / .json)
           </button>
           <button
             className={`tab-btn ${tab === "import" ? "active" : ""}`}
@@ -215,18 +241,24 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
                   gap: 8,
                 }}
               >
-                <div style={{ display: "flex", gap: 5 }}>
+                <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
                   <button
                     className={`btn btn-sm ${exportFormat === "xml" ? "btn-primary" : ""}`}
                     onClick={() => setExportFormat("xml")}
                   >
-                    RimPy / RimWorld XML
+                    RimPy XML (.xml)
+                  </button>
+                  <button
+                    className={`btn btn-sm ${exportFormat === "rml" ? "btn-primary" : ""}`}
+                    onClick={() => setExportFormat("rml")}
+                  >
+                    RimWorld (.rml)
                   </button>
                   <button
                     className={`btn btn-sm ${exportFormat === "json" ? "btn-primary" : ""}`}
                     onClick={() => setExportFormat("json")}
                   >
-                    RimDock JSON
+                    JSON (.json)
                   </button>
                 </div>
                 <div style={{ display: "flex", gap: 5 }}>
@@ -239,8 +271,12 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
                   >
                     <Copy size={12} /> Copy
                   </button>
-                  <button className="btn btn-sm btn-primary" onClick={handleDownloadExport}>
-                    <Download size={12} /> Download
+                  <button
+                    className="btn btn-sm btn-primary"
+                    disabled={busy}
+                    onClick={handleSaveExportAs}
+                  >
+                    <Save size={12} /> Save Export As...
                   </button>
                 </div>
               </div>
@@ -259,21 +295,21 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
                 }}
               >
                 <span style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
-                  Paste a RimPy XML, RimWorld ModsConfig.xml, or JSON modlist, or load a file:
+                  Import a RimPy/RimWorld <span className="mono">.xml</span>,{" "}
+                  <span className="mono">.rml</span>, or <span className="mono">.json</span> file,
+                  or paste a modlist below:
                 </span>
-                <label className="btn btn-sm" style={{ cursor: "pointer" }}>
-                  <Upload size={12} /> Load File
-                  <input
-                    type="file"
-                    accept=".xml,.json,.txt"
-                    style={{ display: "none" }}
-                    onChange={handleImportFile}
-                  />
-                </label>
+                <button
+                  className="btn btn-sm btn-primary"
+                  disabled={busy}
+                  onClick={handleImportNativeFile}
+                >
+                  <FolderOpen size={12} /> Import File...
+                </button>
               </div>
               <textarea
                 className="text-area"
-                placeholder="Paste XML or JSON modlist here..."
+                placeholder="Paste XML, RML, or JSON modlist here..."
                 value={importText}
                 onChange={(e) => setImportText(e.target.value)}
                 rows={12}
@@ -284,7 +320,7 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
                   disabled={!importText.trim() || busy}
                   onClick={handleApplyImport}
                 >
-                  Apply Imported Modlist
+                  <Upload size={12} /> Apply Pasted Modlist
                 </button>
               </div>
             </>

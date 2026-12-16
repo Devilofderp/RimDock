@@ -83,6 +83,7 @@ export interface PathOverrides {
   gameDir?: string | null;
   localModsDir?: string | null;
   workshopDir?: string | null;
+  configDir?: string | null;
   modsConfigPath?: string | null;
   rimpyDbDir?: string | null;
 }
@@ -153,6 +154,7 @@ export interface DiagnosticIssue {
   severity: DiagnosticSeverity;
   packageId: string;
   targetPackageId?: string | null;
+  targetDisplayName?: string | null;
   source?: RuleSource | null;
   message: string;
   workshopUrl?: string | null;

@@ -28,12 +28,24 @@ pub fn detect_paths(overrides: &PathOverrides) -> PathConfig {
     let workshop_dir = resolve_override(overrides.workshop_dir.as_deref())
         .or_else(|| find_workshop_dir(&library_folders, game_dir.as_deref()));
 
+    let config_dir_override = resolve_override(overrides.config_dir.as_deref());
+
     let mods_config_path = resolve_override(overrides.mods_config_path.as_deref())
+        .map(|p| {
+            if p.is_dir() {
+                p.join("ModsConfig.xml")
+            } else {
+                p
+            }
+        })
+        .or_else(|| config_dir_override.as_ref().map(|d| d.join("ModsConfig.xml")))
         .or_else(find_default_mods_config_path);
 
-    let config_dir = mods_config_path
-        .as_ref()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let config_dir = config_dir_override.or_else(|| {
+        mods_config_path
+            .as_ref()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    });
 
     let user_data_dir = config_dir
         .as_ref()

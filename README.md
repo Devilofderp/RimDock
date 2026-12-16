@@ -8,18 +8,19 @@ RimDock keeps everyday mod management uncluttered in **Simple Mode** by default,
 
 1. **Simple Mode (Default):**
    - Zero-config auto-detection of Steam `libraryfolders.vdf`, RimWorld `Data` expansions (`Core`, `Royalty`, `Ideology`, `Biotech`, `Anomaly`, `Odyssey`), Local `Mods/`, Steam Workshop (`294100`), `ModsConfig.xml`, RimWorld 1.7 (`RimWorld.exe`, `Logs\Player.log`) and legacy Unity installs (`RimWorldWin64.exe`, `Player.log`), and optional RimPy Workshop Database (`1847679158`).
+   - Persistent left **Mod Preview & Details** panel displaying `About/Preview.png` artwork, mod name, author, supported versions, plain-English issue callouts (with one-click dependency activation), and scrollable description.
    - Clean two-column **Inactive** and **Active** virtualized lists with `26px` desktop rows that scroll smoothly across 750+ mods.
    - Instant filtering supporting RimPy `-version` negation syntax (e.g., `-1.7` or `-1.6`), filter dropdown (`All`, `DLC`, `Outdated`, `Issues`, `Duplicates`), multi-select transfer, drag-and-drop between columns, and drag reorder inside Active.
-   - Slim selected-mod summary strip showing `About/Preview.png` artwork, author, supported versions, and status.
    - Minimal header actions: **Sort**, **Save** (`Ctrl+S`), **Run**, **Refresh**, and the **Simple / Advanced** switch.
 
 2. **Advanced Mode (RimPy-Style 4-Zone Desktop Workbench):**
-   - **Left Details & Preview Panel:** Real `About/Preview.png` cover art, compact metadata table (Name, Author, PackageId with copy, Versions, Source, Folder), and native tabs for **Description**, **Rules** ("Why is this mod here?" with source-tagged `loadAfter`, `loadBefore`, dependencies, incompatibilities, and inline `userRules.json` editing), and **Issues** (errors, warnings, missing dependencies, and duplicate Workshop/Local folders).
+   - **Left Details & Preview Panel:** Stays anchored in the same left column when toggling modes, unlocking full technical metadata (`PackageId` with copy, Source + Steam Workshop link, Folder + Open), and native tabs for **Description**, **Rules** ("Why is this mod here?" with source-tagged `loadAfter`, `loadBefore`, dependencies, incompatibilities, and inline `userRules.json` editing), and **Issues** (errors, warnings, missing dependencies, and duplicate Workshop/Local folders).
+   - **Collapsible RimPy Paths Bar & Native Folder Pickers:** Toggle the compact Paths bar in the header (or open **Settings / Paths**) to browse, open, or reset overrides for **Game Folder**, **Config Folder**, **Steam Workshop Mods**, **Local Mods**, and **RimPy Workshop DB (`1847679158`)** using native OS folder dialogs.
    - **Inactive & Active Lists:** Full Inactive sort options (`Name`, `Author`, `Folder`), 1-based Active load indices, right-click context menu (Open Folder, Open Steam Workshop, Copy PackageId, Add Load Before / After Rule, Pin Top / Bottom, Remove), and header diagnostics switcher.
    - **Far-Right Vertical Action Rail:**
      - **Order:** `Sort`, `Save`, `Restore` (revert unsaved edits), `Clear` (clear non-Core active mods)
-     - **Lists:** `Profiles`, `From Save (.rws)` (streams only the `<meta>` header of RimWorld save files, shows added/removed/missing/reordered diffs, and loads the save's modlist), `Import / Export` (RimPy XML & JSON), `Backups`
-     - **Tools:** `Rule Sources`, `Player.log` (parses `Logs\Player.log` or legacy `Player.log` for duplicate `packageId`s, `ReflectionTypeLoadException` assembly failures, XML Def errors, `[Likely: ...]` culprits, and repeated runtime errors with click-to-focus), `Settings / Paths`, `Open Config`
+     - **Lists:** `Profiles`, `From Save (.rws)` (streams only the `<meta>` header of RimWorld save files, shows added/removed/missing/reordered diffs, supports browsing any `.rws` file on disk, and loads the save's modlist), `Import / Export` (native file pickers + clipboard for `.xml`, `.rml`, and `.json`), `Backups`
+     - **Tools:** `Rule Sources`, `Player.log` (parses `Logs\Player.log`, legacy `Player.log`, or any chosen `.log`/`.txt` file such as `Player-prev.log` for duplicate `packageId`s, `ReflectionTypeLoadException` assembly failures, XML Def errors, `[Likely: ...]` culprits, and repeated runtime errors with click-to-focus), `Settings / Paths`, `Open Config`
      - **Launch:** Bottom-anchored **Run** button with configurable custom launch arguments (e.g., `-popupwindow`, `-quicktest`).
    - **Layered Sorting Databases:** Toggle and prioritize:
      1. Mod `About/About.xml` (including version-keyed `*ByVersion` tags)
@@ -30,7 +31,7 @@ RimDock keeps everyday mod management uncluttered in **Simple Mode** by default,
 
 ## Installation
 
-1. Build from source (see **Development** below) or run the generated Windows installer (`RimDock_0.2.0_x64-setup.exe`) or standalone `RimDock.exe`.
+1. Build from source (see **Development** below) or run the generated Windows installer (`RimDock_0.3.0_x64-setup.exe`) or standalone `RimDock.exe`.
 2. Launch RimDock — your RimWorld install, Workshop folder, saves, `Player.log`, and `ModsConfig.xml` are detected automatically.
 3. Click **Sort** to organize your active list, then **Save** (`Ctrl+S`) and **Run**.
 

@@ -5,10 +5,15 @@ import {
   CheckCircle2,
   Database,
   ExternalLink,
+  FolderOpen,
+  FolderSearch,
   RefreshCw,
+  RotateCcw,
   Settings,
   X,
 } from "lucide-react";
+import { api } from "../api";
+import { PATH_FIELDS, type PathFieldSpec } from "./PathsBar";
 import type {
   AppSettings,
   PathConfig,
@@ -24,7 +29,9 @@ interface RuleSourcesDrawerProps {
   onClose: () => void;
   onSaveSettings: (next: AppSettings, rescan: boolean) => Promise<void>;
   onSyncOpenDbs: (syncCommunity: boolean, syncSteam: boolean) => Promise<void>;
+  onOpenFolder: (path: string) => void;
   onOpenUrl: (url: string) => void;
+  onNotify: (msg: string, kind?: "info" | "success" | "error") => void;
 }
 
 const RIMPY_WORKSHOP_URL = "https://steamcommunity.com/sharedfiles/filedetails/?id=1847679158";
@@ -63,12 +70,36 @@ export const RuleSourcesDrawer: React.FC<RuleSourcesDrawerProps> = ({
   onClose,
   onSaveSettings,
   onSyncOpenDbs,
+  onOpenFolder,
   onOpenUrl,
+  onNotify,
 }) => {
   const [tab, setTab] = useState<"rules" | "paths">(initialTab);
   const [draft, setDraft] = useState<AppSettings>(() => JSON.parse(JSON.stringify(settings)));
   const [syncing, setSyncing] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [pickingPath, setPickingPath] = useState<string | null>(null);
+
+  const handleBrowsePath = async (field: PathFieldSpec) => {
+    setPickingPath(field.key);
+    try {
+      const current =
+        draft.pathOverrides[field.key] || field.detectedValue(paths) || null;
+      const picked = await api.pickFolder(field.dialogTitle, current);
+      if (!picked) return;
+      setDraft((prev) => ({
+        ...prev,
+        pathOverrides:
+          field.key === "configDir"
+            ? { ...prev.pathOverrides, configDir: picked, modsConfigPath: null }
+            : { ...prev.pathOverrides, [field.key]: picked },
+      }));
+    } catch (e) {
+      onNotify(`Folder picker failed: ${String(e)}`, "error");
+    } finally {
+      setPickingPath(null);
+    }
+  };
 
   const priorityLayers = draft.ruleDb.priorityOrder.filter(
     (s): s is Exclude<RuleSource, "canonicalDlc"> => s !== "canonicalDlc"
@@ -352,100 +383,92 @@ export const RuleSourcesDrawer: React.FC<RuleSourcesDrawerProps> = ({
                   className="btn btn-xs"
                   onClick={() => setDraft((prev) => ({ ...prev, pathOverrides: {} }))}
                 >
-                  Reset Overrides
+                  <RotateCcw size={11} /> Reset All to Auto
                 </button>
               </div>
 
-              <div className="field-group">
-                <label className="field-label">
-                  RimWorld Install Folder{" "}
-                  <span className="mono" style={{ color: "var(--text-muted)", fontWeight: 400 }}>
-                    (Detected: {paths.gameDir || "none"})
-                  </span>
-                </label>
-                <input
-                  type="text"
-                  className="text-input mono"
-                  placeholder={paths.gameDir || "Auto-detect"}
-                  value={draft.pathOverrides.gameDir || ""}
-                  onChange={(e) =>
-                    setDraft((p) => ({
-                      ...p,
-                      pathOverrides: { ...p.pathOverrides, gameDir: e.target.value || null },
-                    }))
-                  }
-                />
-              </div>
+              {PATH_FIELDS.map((field) => {
+                const draftVal =
+                  field.key === "configDir"
+                    ? draft.pathOverrides.configDir || ""
+                    : draft.pathOverrides[field.key] || "";
+                const detected = field.detectedValue(paths) || "";
+                const effectiveToOpen = draftVal || detected;
+                const isOverridden = Boolean(
+                  field.key === "configDir"
+                    ? draft.pathOverrides.configDir || draft.pathOverrides.modsConfigPath
+                    : draft.pathOverrides[field.key]
+                );
 
-              <div className="field-group">
-                <label className="field-label">
-                  Steam Workshop 294100 Folder{" "}
-                  <span className="mono" style={{ color: "var(--text-muted)", fontWeight: 400 }}>
-                    (Detected: {paths.workshopDir || "none"})
-                  </span>
-                </label>
-                <input
-                  type="text"
-                  className="text-input mono"
-                  placeholder={paths.workshopDir || "Auto-detect"}
-                  value={draft.pathOverrides.workshopDir || ""}
-                  onChange={(e) =>
-                    setDraft((p) => ({
-                      ...p,
-                      pathOverrides: { ...p.pathOverrides, workshopDir: e.target.value || null },
-                    }))
-                  }
-                />
-              </div>
-
-              <div className="field-group">
-                <label className="field-label">
-                  ModsConfig.xml Path{" "}
-                  <span className="mono" style={{ color: "var(--text-muted)", fontWeight: 400 }}>
-                    (Detected: {paths.modsConfigPath || "none"})
-                  </span>
-                </label>
-                <input
-                  type="text"
-                  className="text-input mono"
-                  placeholder={paths.modsConfigPath || "Auto-detect"}
-                  value={draft.pathOverrides.modsConfigPath || ""}
-                  onChange={(e) =>
-                    setDraft((p) => ({
-                      ...p,
-                      pathOverrides: {
-                        ...p.pathOverrides,
-                        modsConfigPath: e.target.value || null,
-                      },
-                    }))
-                  }
-                />
-              </div>
-
-              <div className="field-group">
-                <label className="field-label">
-                  RimPy DB Folder Override{" "}
-                  <span className="mono" style={{ color: "var(--text-muted)", fontWeight: 400 }}>
-                    (Detected: {paths.rimpyDbDir || "none"})
-                  </span>
-                </label>
-                <input
-                  type="text"
-                  className="text-input mono"
-                  placeholder={paths.rimpyDbDir || "Auto-detect Workshop 1847679158"}
-                  value={draft.pathOverrides.rimpyDbDir || ""}
-                  onChange={(e) =>
-                    setDraft((p) => ({
-                      ...p,
-                      pathOverrides: { ...p.pathOverrides, rimpyDbDir: e.target.value || null },
-                    }))
-                  }
-                />
-              </div>
+                return (
+                  <div key={field.key} className="field-group">
+                    <label className="field-label">
+                      {field.label}{" "}
+                      <span className="mono" style={{ color: "var(--text-muted)", fontWeight: 400 }}>
+                        (Detected: {detected || "none"})
+                      </span>
+                    </label>
+                    <div className="path-input-row">
+                      <input
+                        type="text"
+                        className="text-input mono"
+                        placeholder={detected || field.placeholder}
+                        value={draftVal}
+                        onChange={(e) => {
+                          const v = e.target.value || null;
+                          setDraft((p) => ({
+                            ...p,
+                            pathOverrides:
+                              field.key === "configDir"
+                                ? { ...p.pathOverrides, configDir: v, modsConfigPath: null }
+                                : { ...p.pathOverrides, [field.key]: v },
+                          }));
+                        }}
+                      />
+                      <button
+                        className="btn btn-sm"
+                        disabled={pickingPath !== null}
+                        onClick={() => handleBrowsePath(field)}
+                        title={`Browse for ${field.label}`}
+                      >
+                        <FolderSearch size={12} /> Browse...
+                      </button>
+                      <button
+                        className="btn btn-sm btn-icon"
+                        disabled={!effectiveToOpen}
+                        onClick={() => effectiveToOpen && onOpenFolder(effectiveToOpen)}
+                        title={`Open ${field.label} in Explorer`}
+                        aria-label={`Open ${field.label}`}
+                      >
+                        <FolderOpen size={12} />
+                      </button>
+                      <button
+                        className="btn btn-sm btn-icon"
+                        disabled={!isOverridden}
+                        onClick={() =>
+                          setDraft((p) => ({
+                            ...p,
+                            pathOverrides:
+                              field.key === "configDir"
+                                ? { ...p.pathOverrides, configDir: null, modsConfigPath: null }
+                                : { ...p.pathOverrides, [field.key]: null },
+                          }))
+                        }
+                        title={`Reset ${field.label} to Auto`}
+                        aria-label={`Reset ${field.label} to Auto`}
+                      >
+                        <RotateCcw size={12} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
 
               <div className="detail-section">
                 <div className="detail-section-hdr">Detected Environment</div>
                 <div className="meta-table" style={{ padding: 0, border: "none", background: "transparent" }}>
+                  <span className="meta-k">ModsConfig</span>
+                  <span className="meta-v mono">{paths.modsConfigPath || "Not found"}</span>
                   <span className="meta-k">Executable</span>
                   <span className="meta-v mono">{paths.gameExecutable || "Steam URI"}</span>
                   <span className="meta-k">Saves Dir</span>

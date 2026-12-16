@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ExternalLink,
   FileText,
+  FolderSearch,
   RefreshCw,
   X,
 } from "lucide-react";
@@ -12,6 +13,7 @@ import type { LogIssueCategory, ModInfo, PlayerLogAnalysis } from "../types";
 
 interface PlayerLogModalProps {
   modsById: Map<string, ModInfo>;
+  defaultLogPath?: string | null;
   onClose: () => void;
   onJumpToMod: (pkgId: string) => void;
   onOpenLogFile: (path: string) => void;
@@ -29,21 +31,26 @@ const CATEGORY_LABELS: Record<LogIssueCategory, string> = {
 
 export const PlayerLogModal: React.FC<PlayerLogModalProps> = ({
   modsById,
+  defaultLogPath,
   onClose,
   onJumpToMod,
   onOpenLogFile,
   onNotify,
 }) => {
   const [analysis, setAnalysis] = useState<PlayerLogAnalysis | null>(null);
+  const [customLogPath, setCustomLogPath] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [tab, setTab] = useState<"culprits" | "duplicates" | "recent">("culprits");
 
-  const runAnalysis = async () => {
+  const runAnalysis = async (pathOverride?: string | null) => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await api.analyzePlayerLog();
+      const target = pathOverride !== undefined ? pathOverride : customLogPath;
+      const res = target
+        ? await api.analyzePlayerLogPath(target)
+        : await api.analyzePlayerLog();
       setAnalysis(res);
     } catch (e) {
       const msg = String(e);
@@ -54,8 +61,24 @@ export const PlayerLogModal: React.FC<PlayerLogModalProps> = ({
     }
   };
 
+  const handleOpenLogPicker = async () => {
+    try {
+      const picked = await api.pickFile(
+        "Open RimWorld Log File",
+        analysis?.logPath ?? defaultLogPath ?? null,
+        "Log Files",
+        ["log", "txt"]
+      );
+      if (!picked) return;
+      setCustomLogPath(picked);
+      await runAnalysis(picked);
+    } catch (e) {
+      onNotify(`Failed to open log file: ${String(e)}`, "error");
+    }
+  };
+
   useEffect(() => {
-    runAnalysis();
+    runAnalysis(null);
   }, []);
 
   const formatSize = (bytes: number) =>
@@ -71,12 +94,20 @@ export const PlayerLogModal: React.FC<PlayerLogModalProps> = ({
             <FileText size={14} />
             <span>Player.log Error Analyzer</span>
           </div>
-          <div style={{ display: "flex", gap: 4 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <button
+              className="btn btn-sm"
+              onClick={handleOpenLogPicker}
+              disabled={loading}
+              title="Open Player-prev.log or any RimWorld .log / .txt file"
+            >
+              <FolderSearch size={12} /> Open Log File...
+            </button>
             <button
               className="btn btn-icon btn-ghost"
-              onClick={runAnalysis}
+              onClick={() => runAnalysis()}
               disabled={loading}
-              title="Re-analyze Player.log"
+              title="Re-analyze current log file"
             >
               <RefreshCw size={13} className={loading ? "spin" : ""} />
             </button>
@@ -318,7 +349,7 @@ export const PlayerLogModal: React.FC<PlayerLogModalProps> = ({
               className="btn"
               onClick={() => onOpenLogFile(analysis.logPath)}
             >
-              <ExternalLink size={12} /> Open Log File
+              <ExternalLink size={12} /> Open Externally
             </button>
           )}
           <button className="btn btn-primary" onClick={onClose}>

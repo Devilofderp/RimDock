@@ -317,17 +317,65 @@ pub fn export_modlist(
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     let cache = state.inner.lock().map_err(|e| e.to_string())?;
+    let mod_names = resolve_mod_names(&active_mods, &cache.mods);
     let cfg = ModsConfigData {
         version: cache.config_version.clone(),
         active_mods,
         known_expansions: cache.known_expansions.clone(),
     };
-    config_io::export_modlist_string(&cfg, &format)
+    config_io::export_modlist_string_with_names(&cfg, &mod_names, &format)
+}
+
+#[tauri::command]
+pub fn export_modlist_file(
+    path: String,
+    format: String,
+    active_mods: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Export path cannot be empty".to_string());
+    }
+    let cache = state.inner.lock().map_err(|e| e.to_string())?;
+    let mod_names = resolve_mod_names(&active_mods, &cache.mods);
+    let cfg = ModsConfigData {
+        version: cache.config_version.clone(),
+        active_mods,
+        known_expansions: cache.known_expansions.clone(),
+    };
+    config_io::export_modlist_to_file(Path::new(trimmed), &cfg, &mod_names, &format)
+}
+
+fn resolve_mod_names(active_mods: &[String], mods: &[ModInfo]) -> Vec<String> {
+    let by_id: HashMap<&str, &str> = mods
+        .iter()
+        .map(|m| (m.package_id.as_str(), m.name.as_str()))
+        .collect();
+    active_mods
+        .iter()
+        .map(|id| {
+            let norm = normalize_pkg(id);
+            by_id
+                .get(norm.as_str())
+                .map(|s| (*s).to_string())
+                .unwrap_or(norm)
+        })
+        .collect()
 }
 
 #[tauri::command]
 pub fn import_modlist(content: String) -> Result<Vec<String>, String> {
     config_io::import_modlist_string(&content)
+}
+
+#[tauri::command]
+pub fn import_modlist_file(path: String) -> Result<Vec<String>, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Import path cannot be empty".to_string());
+    }
+    config_io::import_modlist_from_file(Path::new(trimmed))
 }
 
 #[tauri::command]
@@ -411,6 +459,25 @@ pub fn read_save_modlist(
 }
 
 #[tauri::command]
+pub fn read_save_modlist_path(
+    path: String,
+    current_active: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<SaveModlistResult, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Save file path cannot be empty".to_string());
+    }
+    let save_path = Path::new(trimmed);
+    if !save_path.is_file() {
+        return Err(format!("Save file '{}' not found", save_path.display()));
+    }
+    let cache = state.inner.lock().map_err(|e| e.to_string())?;
+    let installed_ids: HashSet<String> = cache.mods.iter().map(|m| m.package_id.clone()).collect();
+    diagnostics_io::read_save_modlist(save_path, &current_active, &installed_ids)
+}
+
+#[tauri::command]
 pub fn analyze_player_log(state: State<'_, AppState>) -> Result<PlayerLogAnalysis, String> {
     let cache = state.inner.lock().map_err(|e| e.to_string())?;
     let log_path_str = cache
@@ -419,6 +486,141 @@ pub fn analyze_player_log(state: State<'_, AppState>) -> Result<PlayerLogAnalysi
         .as_deref()
         .ok_or_else(|| "RimWorld Player.log was not found (checked Logs\\Player.log and Player.log)".to_string())?;
     diagnostics_io::analyze_player_log_file(Path::new(log_path_str), &cache.mods)
+}
+
+#[tauri::command]
+pub fn analyze_player_log_path(
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<PlayerLogAnalysis, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Log file path cannot be empty".to_string());
+    }
+    let log_path = Path::new(trimmed);
+    if !log_path.is_file() {
+        return Err(format!("Log file '{}' not found", log_path.display()));
+    }
+    let cache = state.inner.lock().map_err(|e| e.to_string())?;
+    diagnostics_io::analyze_player_log_file(log_path, &cache.mods)
+}
+
+fn resolve_existing_dialog_dir(initial_dir: Option<&str>) -> Option<PathBuf> {
+    let raw = initial_dir?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let p = PathBuf::from(raw);
+    if p.is_dir() {
+        Some(p)
+    } else if p.is_file() {
+        p.parent().filter(|d| d.is_dir()).map(Path::to_path_buf)
+    } else {
+        p.parent().filter(|d| d.is_dir()).map(Path::to_path_buf)
+    }
+}
+
+#[tauri::command]
+pub async fn pick_folder(
+    title: Option<String>,
+    initial_dir: Option<String>,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = rfd::FileDialog::new();
+        if let Some(t) = title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            dialog = dialog.set_title(t);
+        }
+        if let Some(dir) = resolve_existing_dialog_dir(initial_dir.as_deref()) {
+            dialog = dialog.set_directory(dir);
+        }
+        dialog
+            .pick_folder()
+            .map(|p| p.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("Folder dialog failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn pick_file(
+    title: Option<String>,
+    initial_dir: Option<String>,
+    filter_name: Option<String>,
+    extensions: Option<Vec<String>>,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = rfd::FileDialog::new();
+        if let Some(t) = title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            dialog = dialog.set_title(t);
+        }
+        if let Some(dir) = resolve_existing_dialog_dir(initial_dir.as_deref()) {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(exts) = extensions.as_ref().filter(|v| !v.is_empty()) {
+            let clean: Vec<String> = exts
+                .iter()
+                .map(|s| s.trim().trim_start_matches('.').to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !clean.is_empty() {
+                let refs: Vec<&str> = clean.iter().map(String::as_str).collect();
+                let label = filter_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Supported Files");
+                dialog = dialog.add_filter(label, &refs);
+            }
+        }
+        dialog.pick_file().map(|p| p.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("File dialog failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn save_file(
+    title: Option<String>,
+    initial_dir: Option<String>,
+    default_name: Option<String>,
+    filter_name: Option<String>,
+    extensions: Option<Vec<String>>,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = rfd::FileDialog::new();
+        if let Some(t) = title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            dialog = dialog.set_title(t);
+        }
+        if let Some(dir) = resolve_existing_dialog_dir(initial_dir.as_deref()) {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(name) = default_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            dialog = dialog.set_file_name(name);
+        }
+        if let Some(exts) = extensions.as_ref().filter(|v| !v.is_empty()) {
+            let clean: Vec<String> = exts
+                .iter()
+                .map(|s| s.trim().trim_start_matches('.').to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !clean.is_empty() {
+                let refs: Vec<&str> = clean.iter().map(String::as_str).collect();
+                let label = filter_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Files");
+                dialog = dialog.add_filter(label, &refs);
+            }
+        }
+        dialog.save_file().map(|p| p.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("Save dialog failed: {e}"))
 }
 
 #[tauri::command]

@@ -318,14 +318,20 @@ body,
   color: #8ccca2;
 }
 
+.diag-btn.active-toggle {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
 /* =========================================================
-   Main Workspaces: Simple (2-col) vs RimPy Advanced (4-zone)
+   Main Workspaces: Persistent 320px Left Preview in BOTH Modes
    ========================================================= */
 .workspace-simple {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 320px minmax(260px, 1fr) minmax(280px, 1.08fr);
   gap: 6px;
   padding: 6px;
 }
@@ -337,6 +343,83 @@ body,
   grid-template-columns: 320px minmax(250px, 1fr) minmax(270px, 1.08fr) 154px;
   gap: 6px;
   padding: 6px;
+}
+
+/* =========================================================
+   Compact Docked RimPy Paths Bar (Advanced Mode)
+   ========================================================= */
+.paths-bar {
+  background: var(--bg-pane);
+  border-bottom: 1px solid var(--border-pane);
+  padding: 6px 10px;
+  flex-shrink: 0;
+}
+
+.paths-bar-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 12px;
+  align-items: center;
+}
+
+.paths-bar-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.paths-bar-label {
+  width: 132px;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.paths-bar-input {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-well);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  outline: none;
+  text-overflow: ellipsis;
+}
+
+.paths-bar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.paths-custom-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.path-input-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.path-input-row .text-input {
+  flex: 1;
+  min-width: 0;
 }
 
 /* =========================================================
@@ -669,94 +752,72 @@ body,
 }
 
 /* =========================================================
-   Simple Mode Bottom Selected-Mod Strip (clean, compact)
+   Simple Mode Concise Issue Banners (Inside Left Preview Panel)
    ========================================================= */
-.simple-detail-strip {
-  height: 58px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 10px;
-  background: var(--bg-pane);
-  border-top: 1px solid var(--border-pane);
-  flex-shrink: 0;
-}
-
-.simple-thumb {
-  width: 80px;
-  height: 45px;
-  border-radius: 2px;
-  border: 1px solid var(--border-pane);
-  background: var(--bg-well);
-  overflow: hidden;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  color: var(--text-muted);
-  font-size: 10px;
-}
-
-.simple-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.simple-detail-main {
-  flex: 1;
-  min-width: 0;
+.simple-issue-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 5px;
+  flex-shrink: 0;
 }
 
-.simple-detail-top {
+.simple-issue-banner {
+  border: 1px solid var(--border-pane);
+  border-left: 3px solid var(--border-control);
+  border-radius: 2px;
+  background: var(--bg-well);
+  padding: 6px 8px;
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-
-.simple-detail-name {
-  font-weight: 600;
-  font-size: 12.5px;
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.simple-detail-sub {
+  flex-direction: column;
+  gap: 5px;
   font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.simple-issue-banner.error {
+  border-color: #5b2c2f;
+  border-left-color: var(--error);
+  background: var(--error-soft);
+  color: #efb0b0;
+}
+
+.simple-issue-banner.warning {
+  border-color: #5d4a23;
+  border-left-color: var(--warn);
+  background: var(--warn-soft);
+  color: #ebd08f;
+}
+
+.simple-issue-banner.info {
+  border-left-color: var(--accent);
   color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-.simple-detail-status {
-  font-size: 11.5px;
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.simple-issue-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
 }
 
-.simple-detail-status.error {
-  color: #e29090;
+.simple-issue-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
 }
 
-.simple-detail-status.warning {
-  color: #dfbe75;
+.simple-issue-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
 }
 
-.simple-detail-status.ok {
-  color: #82c499;
+.simple-issue-actions {
+  display: flex;
+  gap: 5px;
+  padding-left: 19px;
 }
 
 /* =========================================================
-   Advanced Mode Left Column: RimPy Details & Preview Panel
+   Persistent Left Column: Mod Details & Preview Panel
    ========================================================= */
 .preview-box {
   width: 100%;

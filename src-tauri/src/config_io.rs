@@ -429,10 +429,54 @@ struct ExportedJsonModlist {
     known_expansions: Vec<String>,
 }
 
-/// Export active modlist as RimPy-compatible XML or JSON string.
+/// Serialize active modlist as RimWorld `.rml` (`<savedModList>`) XML format.
+pub fn serialize_rml_modlist(config: &ModsConfigData, mod_names: &[String]) -> String {
+    let mut out = String::with_capacity(512 + config.active_mods.len() * 64);
+    out.push_str("<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n");
+    out.push_str("<savedModList>\r\n");
+    out.push_str("  <meta>\r\n");
+    out.push_str("    <gameVersion>");
+    out.push_str(&escape_xml(&config.version));
+    out.push_str("</gameVersion>\r\n");
+    out.push_str("  </meta>\r\n");
+    out.push_str("  <modList>\r\n");
+    out.push_str("    <ids>\r\n");
+    for pkg in &config.active_mods {
+        out.push_str("      <li>");
+        out.push_str(&escape_xml(&normalize_pkg(pkg)));
+        out.push_str("</li>\r\n");
+    }
+    out.push_str("    </ids>\r\n");
+    out.push_str("    <names>\r\n");
+    for (idx, pkg) in config.active_mods.iter().enumerate() {
+        let name = mod_names
+            .get(idx)
+            .map(String::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(pkg.as_str());
+        out.push_str("      <li>");
+        out.push_str(&escape_xml(name));
+        out.push_str("</li>\r\n");
+    }
+    out.push_str("    </names>\r\n");
+    out.push_str("  </modList>\r\n");
+    out.push_str("</savedModList>\r\n");
+    out
+}
+
+/// Export active modlist as RimPy-compatible XML, RimWorld `.rml`, or JSON string.
 pub fn export_modlist_string(config: &ModsConfigData, format: &str) -> Result<String, String> {
+    export_modlist_string_with_names(config, &[], format)
+}
+
+pub fn export_modlist_string_with_names(
+    config: &ModsConfigData,
+    mod_names: &[String],
+    format: &str,
+) -> Result<String, String> {
     match format.to_lowercase().as_str() {
         "xml" | "rimpy" => Ok(serialize_mods_config_xml(config)),
+        "rml" => Ok(serialize_rml_modlist(config, mod_names)),
         "json" => {
             let payload = ExportedJsonModlist {
                 format: "rimdock-modlist-v1".to_string(),
@@ -445,6 +489,49 @@ pub fn export_modlist_string(config: &ModsConfigData, format: &str) -> Result<St
         }
         other => Err(format!("Unsupported export format '{other}'")),
     }
+}
+
+/// Export active modlist directly to a chosen file path atomically.
+pub fn export_modlist_to_file(
+    target_path: &Path,
+    config: &ModsConfigData,
+    mod_names: &[String],
+    format: &str,
+) -> Result<String, String> {
+    let effective_format = if format.trim().is_empty() {
+        target_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("xml")
+    } else {
+        format
+    };
+    let serialized = export_modlist_string_with_names(config, mod_names, effective_format)?;
+    atomic_write_bytes(target_path, serialized.as_bytes())?;
+    Ok(serialized)
+}
+
+const MAX_MODLIST_IMPORT_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Read and parse a modlist file (.xml, .rml, .json, .txt) from disk.
+pub fn import_modlist_from_file(path: &Path) -> Result<Vec<String>, String> {
+    if !path.is_file() {
+        return Err(format!("File not found: {}", path.display()));
+    }
+    let meta = fs::metadata(path)
+        .map_err(|e| format!("Failed to read metadata for '{}': {e}", path.display()))?;
+    if meta.len() > MAX_MODLIST_IMPORT_BYTES {
+        return Err("Selected modlist file exceeds the 16 MB safety limit".to_string());
+    }
+    let bytes =
+        fs::read(path).map_err(|e| format!("Failed to read '{}': {e}", path.display()))?;
+    let slice = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        &bytes[3..]
+    } else {
+        &bytes
+    };
+    let content = String::from_utf8_lossy(slice);
+    import_modlist_string(&content)
 }
 
 /// Import active modlist from RimPy XML (`<ModsConfigData>` or `<savedModList>`) or JSON.

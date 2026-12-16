@@ -114,6 +114,8 @@ pub struct PathOverrides {
     pub game_dir: Option<String>,
     pub local_mods_dir: Option<String>,
     pub workshop_dir: Option<String>,
+    #[serde(default)]
+    pub config_dir: Option<String>,
     pub mods_config_path: Option<String>,
     pub rimpy_db_dir: Option<String>,
 }
@@ -251,6 +253,8 @@ pub struct DiagnosticIssue {
     pub severity: DiagnosticSeverity,
     pub package_id: String,
     pub target_package_id: Option<String>,
+    #[serde(default)]
+    pub target_display_name: Option<String>,
     pub source: Option<RuleSource>,
     pub message: String,
     pub workshop_url: Option<String>,

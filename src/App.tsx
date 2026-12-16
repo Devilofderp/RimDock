@@ -5,6 +5,8 @@ import {
   ArrowLeftRight,
   ArrowUpDown,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Database,
   ExternalLink,
@@ -21,12 +23,13 @@ import { BackupsModal } from "./components/BackupsModal";
 import { LaunchArgsModal } from "./components/LaunchArgsModal";
 import { ModColumn, type ColumnModItem } from "./components/ModColumn";
 import { ModDetailsPanel } from "./components/ModDetailsPanel";
+import { PathsBar } from "./components/PathsBar";
 import { PlayerLogModal } from "./components/PlayerLogModal";
 import { ProfilesModal } from "./components/ProfilesModal";
 import { RuleSourcesDrawer } from "./components/RuleSourcesDrawer";
 import { SavesModal } from "./components/SavesModal";
-import { SimpleDetailStrip } from "./components/SimpleDetailStrip";
 import { matchModSearch } from "./utils/search";
+import { formatSimpleDiagnostic } from "./utils/simpleDiagnostics";
 import type {
   AppSettings,
   DiagnosticIssue,
@@ -109,6 +112,7 @@ export default function App() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [inspectedId, setInspectedId] = useState<string | null>(null);
   const [showAllDiagnostics, setShowAllDiagnostics] = useState(false);
+  const [pathsBarOpen, setPathsBarOpen] = useState(false);
   const [requestedDetailsTab, setRequestedDetailsTab] = useState<{
     tab: "description" | "rules" | "issues";
     nonce: number;
@@ -161,14 +165,23 @@ export default function App() {
   const severityByPkg = useMemo(() => {
     const map = new Map<string, { severity: DiagnosticSeverity; summary: string }>();
     const rank = (s: DiagnosticSeverity) => (s === "error" ? 3 : s === "warning" ? 2 : 1);
-    for (const d of diagnostics) {
-      const prev = map.get(d.packageId);
+    const record = (pkgId: string, d: DiagnosticIssue) => {
+      const prev = map.get(pkgId);
       if (!prev || rank(d.severity) > rank(prev.severity)) {
-        map.set(d.packageId, { severity: d.severity, summary: d.message });
+        const summary = settings.advancedMode
+          ? d.message
+          : formatSimpleDiagnostic(d, pkgId, modsById, paths.gameVersionShort);
+        map.set(pkgId, { severity: d.severity, summary });
+      }
+    };
+    for (const d of diagnostics) {
+      record(d.packageId, d);
+      if (d.kind === "incompatible" && d.targetPackageId) {
+        record(d.targetPackageId, d);
       }
     }
     return map;
-  }, [diagnostics]);
+  }, [diagnostics, settings.advancedMode, modsById, paths.gameVersionShort]);
 
   const diagnosticCounts = useMemo(() => {
     let errors = 0;
@@ -384,6 +397,9 @@ export default function App() {
 
   const handleToggleMode = async (advancedMode: boolean) => {
     if (settings.advancedMode === advancedMode) return;
+    if (!advancedMode) {
+      setShowAllDiagnostics(false);
+    }
     const next = { ...settings, advancedMode };
     setSettings(next);
     try {
@@ -511,22 +527,34 @@ export default function App() {
   const activeSet = useMemo(() => new Set(activeMods), [activeMods]);
 
   const inactiveAll = useMemo<ColumnModItem[]>(() => {
+    const gv = paths.gameVersionShort;
     const list = mods
       .filter((m) => !activeSet.has(m.packageId))
-      .map((m) => ({
-        packageId: m.packageId,
-        modInfo: m,
-        issueSeverity: !m.supportedForGameVersion
-          ? ("warning" as DiagnosticSeverity)
-          : m.hasDuplicateInstall
+      .map((m) => {
+        const versionSummary = !m.supportedForGameVersion
+          ? m.supportedVersions.length > 0
+            ? gv
+              ? `Made for RimWorld ${m.supportedVersions.join(", ")} (installed: ${gv}).`
+              : `Made for RimWorld ${m.supportedVersions.join(", ")}.`
+            : gv
+              ? `Does not declare support for RimWorld ${gv}.`
+              : "Does not declare support for the installed RimWorld version."
+          : undefined;
+        return {
+          packageId: m.packageId,
+          modInfo: m,
+          issueSeverity: !m.supportedForGameVersion
             ? ("warning" as DiagnosticSeverity)
-            : null,
-        issueSummary: !m.supportedForGameVersion
-          ? `Targets ${m.supportedVersions.join(", ") || "unknown"}`
-          : m.hasDuplicateInstall
-            ? "Duplicate Workshop/Local install detected"
-            : undefined,
-      }));
+            : m.hasDuplicateInstall
+              ? ("warning" as DiagnosticSeverity)
+              : null,
+          issueSummary:
+            versionSummary ??
+            (m.hasDuplicateInstall
+              ? "Multiple copies of this mod are installed."
+              : undefined),
+        };
+      });
 
     list.sort((a, b) => {
       const ma = a.modInfo;
@@ -544,12 +572,23 @@ export default function App() {
       return ma.name.toLowerCase().localeCompare(mb.name.toLowerCase());
     });
     return list;
-  }, [mods, activeSet, inactiveSortMode]);
+  }, [mods, activeSet, inactiveSortMode, paths.gameVersionShort]);
 
   const activeAll = useMemo<ColumnModItem[]>(() => {
+    const gv = paths.gameVersionShort;
     return activeMods.map((pkgId, idx) => {
       const modInfo = modsById.get(pkgId);
       const sev = severityByPkg.get(pkgId);
+      const fallbackVersionSummary =
+        modInfo && !modInfo.supportedForGameVersion
+          ? modInfo.supportedVersions.length > 0
+            ? gv
+              ? `Made for RimWorld ${modInfo.supportedVersions.join(", ")} (installed: ${gv}).`
+              : `Made for RimWorld ${modInfo.supportedVersions.join(", ")}.`
+            : gv
+              ? `Does not declare support for RimWorld ${gv}.`
+              : "Does not declare support for the installed RimWorld version."
+          : undefined;
       return {
         packageId: pkgId,
         modInfo,
@@ -564,15 +603,14 @@ export default function App() {
         issueSummary:
           sev?.summary ??
           (!modInfo
-            ? "Not installed locally"
-            : !modInfo.supportedForGameVersion
-              ? `Targets ${modInfo.supportedVersions.join(", ") || "unknown"}`
-              : modInfo.hasDuplicateInstall
-                ? "Duplicate Workshop/Local install detected"
-                : undefined),
+            ? "Active in your load order, but not installed locally."
+            : fallbackVersionSummary ??
+              (modInfo.hasDuplicateInstall
+                ? "Multiple copies of this mod are installed."
+                : undefined)),
       };
     });
-  }, [activeMods, modsById, severityByPkg]);
+  }, [activeMods, modsById, severityByPkg, paths.gameVersionShort]);
 
   const applyColumnFilters = (
     items: ColumnModItem[],
@@ -615,9 +653,14 @@ export default function App() {
     });
   };
 
-  const inspectedMod = inspectedId ? modsById.get(inspectedId) : undefined;
-  const inspectedActiveIdx = inspectedId ? activeMods.indexOf(inspectedId) : -1;
-  const inspectedIssue = inspectedId ? severityByPkg.get(inspectedId) : undefined;
+  const hasPathOverrides = Boolean(
+    settings.pathOverrides.gameDir ||
+      settings.pathOverrides.configDir ||
+      settings.pathOverrides.modsConfigPath ||
+      settings.pathOverrides.workshopDir ||
+      settings.pathOverrides.localModsDir ||
+      settings.pathOverrides.rimpyDbDir
+  );
 
   return (
     <div className="app-shell">
@@ -659,6 +702,16 @@ export default function App() {
                   : diagnosticCounts.warnings > 0
                     ? `${diagnosticCounts.warnings} warning${diagnosticCounts.warnings === 1 ? "" : "s"}`
                     : "Order OK"}
+              </button>
+              <button
+                className={`diag-btn ${pathsBarOpen ? "active-toggle" : ""}`}
+                onClick={() => setPathsBarOpen((v) => !v)}
+                title="Show or hide RimWorld folder paths bar"
+              >
+                <FolderOpen size={12} />
+                Paths
+                {hasPathOverrides && <span className="paths-custom-dot" />}
+                {pathsBarOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
               </button>
             </>
           )}
@@ -726,90 +779,104 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Workspace: Simple 2-Column vs RimPy 4-Zone Advanced Workbench */}
-      {settings.advancedMode ? (
-        <main className="workspace-advanced">
-          {/* Zone 1: RimPy Left Mod Details & Preview Panel */}
-          <ModDetailsPanel
-            inspectedId={inspectedId}
-            previewUrl={previewUrl}
-            requestedTab={requestedDetailsTab}
-            modsById={modsById}
-            activeMods={activeMods}
-            explanations={explanations}
-            diagnostics={diagnostics}
-            userRules={userRules}
-            showAllDiagnostics={showAllDiagnostics}
-            onToggleShowAllDiagnostics={setShowAllDiagnostics}
-            onInspectMod={focusMod}
-            onActivateMod={(pkgId) => handleActivateIds([pkgId])}
-            onSaveUserRule={handleSaveUserRule}
-            onOpenFolder={openFolder}
-            onOpenUrl={openUrl}
-            onCopyText={copyText}
-          />
+      {/* Toggleable Compact RimPy Paths Bar in Advanced Mode */}
+      {settings.advancedMode && pathsBarOpen && (
+        <PathsBar
+          settings={settings}
+          paths={paths}
+          disabled={loading}
+          onSaveSettings={handleSaveSettings}
+          onOpenFolder={openFolder}
+          onNotify={notify}
+        />
+      )}
 
-          {/* Zone 2: Inactive List */}
-          <ModColumn
-            kind="inactive"
-            title="Inactive"
-            items={filteredInactive}
-            totalCount={inactiveAll.length}
-            search={inactiveSearch}
-            onSearchChange={setInactiveSearch}
-            filter={inactiveFilter}
-            onFilterChange={setInactiveFilter}
-            sortMode={inactiveSortMode}
-            onSortModeChange={setInactiveSortMode}
-            selectedIds={selectedIds}
-            inspectedId={inspectedId}
-            userRules={userRules}
-            gameVersionShort={paths.gameVersionShort}
-            onSelect={(ids, primary) => {
-              setSelectedIds(ids);
-              if (primary) {
-                setInspectedId(primary);
-                setShowAllDiagnostics(false);
-              }
-            }}
-            onTransfer={(ids) => handleActivateIds(ids)}
-            onContextMenu={handleContextMenu}
-          />
+      {/* Main Workspace: Persistent Left Preview Panel in BOTH Simple & Advanced Mode */}
+      <main className={settings.advancedMode ? "workspace-advanced" : "workspace-simple"}>
+        {/* Zone 1: Persistent Left Mod Details & Preview Panel */}
+        <ModDetailsPanel
+          advancedMode={settings.advancedMode}
+          gameVersionShort={paths.gameVersionShort}
+          inspectedId={inspectedId}
+          previewUrl={previewUrl}
+          requestedTab={requestedDetailsTab}
+          modsById={modsById}
+          activeMods={activeMods}
+          explanations={explanations}
+          diagnostics={diagnostics}
+          userRules={userRules}
+          showAllDiagnostics={showAllDiagnostics}
+          onToggleShowAllDiagnostics={setShowAllDiagnostics}
+          onInspectMod={focusMod}
+          onActivateMod={(pkgId) => handleActivateIds([pkgId])}
+          onSaveUserRule={handleSaveUserRule}
+          onOpenFolder={openFolder}
+          onOpenUrl={openUrl}
+          onCopyText={copyText}
+        />
 
-          {/* Zone 3: Active List */}
-          <ModColumn
-            kind="active"
-            title="Active"
-            items={filteredActive}
-            totalCount={activeAll.length}
-            search={activeSearch}
-            onSearchChange={setActiveSearch}
-            filter={activeFilter}
-            onFilterChange={setActiveFilter}
-            selectedIds={selectedIds}
-            inspectedId={inspectedId}
-            userRules={userRules}
-            gameVersionShort={paths.gameVersionShort}
-            onSelect={(ids, primary) => {
-              setSelectedIds(ids);
-              if (primary) {
-                setInspectedId(primary);
-                setShowAllDiagnostics(false);
-              }
-            }}
-            onTransfer={(ids, insertAt) => {
-              const fromInactive = ids.some((id) => !activeSet.has(id));
-              if (fromInactive) {
-                handleActivateIds(ids, insertAt);
-              } else {
-                handleDeactivateIds(ids);
-              }
-            }}
-            onReorderActive={handleReorderActive}
-            onContextMenu={handleContextMenu}
-          />
+        {/* Zone 2: Inactive List */}
+        <ModColumn
+          kind="inactive"
+          title="Inactive"
+          items={filteredInactive}
+          totalCount={inactiveAll.length}
+          search={inactiveSearch}
+          onSearchChange={setInactiveSearch}
+          filter={inactiveFilter}
+          onFilterChange={setInactiveFilter}
+          sortMode={settings.advancedMode ? inactiveSortMode : undefined}
+          onSortModeChange={settings.advancedMode ? setInactiveSortMode : undefined}
+          selectedIds={selectedIds}
+          inspectedId={inspectedId}
+          userRules={userRules}
+          gameVersionShort={paths.gameVersionShort}
+          onSelect={(ids, primary) => {
+            setSelectedIds(ids);
+            if (primary) {
+              setInspectedId(primary);
+              setShowAllDiagnostics(false);
+            }
+          }}
+          onTransfer={(ids) => handleActivateIds(ids)}
+          onContextMenu={handleContextMenu}
+        />
 
-          {/* Zone 4: Far-Right RimPy Vertical Utility Rail */}
+        {/* Zone 3: Active List */}
+        <ModColumn
+          kind="active"
+          title="Active"
+          items={filteredActive}
+          totalCount={activeAll.length}
+          search={activeSearch}
+          onSearchChange={setActiveSearch}
+          filter={activeFilter}
+          onFilterChange={setActiveFilter}
+          selectedIds={selectedIds}
+          inspectedId={inspectedId}
+          userRules={userRules}
+          gameVersionShort={paths.gameVersionShort}
+          onSelect={(ids, primary) => {
+            setSelectedIds(ids);
+            if (primary) {
+              setInspectedId(primary);
+              setShowAllDiagnostics(false);
+            }
+          }}
+          onTransfer={(ids, insertAt) => {
+            const fromInactive = ids.some((id) => !activeSet.has(id));
+            if (fromInactive) {
+              handleActivateIds(ids, insertAt);
+            } else {
+              handleDeactivateIds(ids);
+            }
+          }}
+          onReorderActive={handleReorderActive}
+          onContextMenu={handleContextMenu}
+        />
+
+        {/* Zone 4: Far-Right RimPy Vertical Utility Rail (Advanced Mode only) */}
+        {settings.advancedMode && (
           <ActionRail
             loading={loading}
             busyAction={busyAction}
@@ -831,71 +898,8 @@ export default function App() {
             onLaunch={() => handleLaunch()}
             onOpenLaunchArgs={() => setLaunchArgsOpen(true)}
           />
-        </main>
-      ) : (
-        <>
-          <main className="workspace-simple">
-            <ModColumn
-              kind="inactive"
-              title="Inactive"
-              items={filteredInactive}
-              totalCount={inactiveAll.length}
-              search={inactiveSearch}
-              onSearchChange={setInactiveSearch}
-              filter={inactiveFilter}
-              onFilterChange={setInactiveFilter}
-              selectedIds={selectedIds}
-              inspectedId={inspectedId}
-              userRules={userRules}
-              gameVersionShort={paths.gameVersionShort}
-              onSelect={(ids, primary) => {
-                setSelectedIds(ids);
-                if (primary) setInspectedId(primary);
-              }}
-              onTransfer={(ids) => handleActivateIds(ids)}
-              onContextMenu={handleContextMenu}
-            />
-
-            <ModColumn
-              kind="active"
-              title="Active"
-              items={filteredActive}
-              totalCount={activeAll.length}
-              search={activeSearch}
-              onSearchChange={setActiveSearch}
-              filter={activeFilter}
-              onFilterChange={setActiveFilter}
-              selectedIds={selectedIds}
-              inspectedId={inspectedId}
-              userRules={userRules}
-              gameVersionShort={paths.gameVersionShort}
-              onSelect={(ids, primary) => {
-                setSelectedIds(ids);
-                if (primary) setInspectedId(primary);
-              }}
-              onTransfer={(ids, insertAt) => {
-                const fromInactive = ids.some((id) => !activeSet.has(id));
-                if (fromInactive) {
-                  handleActivateIds(ids, insertAt);
-                } else {
-                  handleDeactivateIds(ids);
-                }
-              }}
-              onReorderActive={handleReorderActive}
-              onContextMenu={handleContextMenu}
-            />
-          </main>
-
-          <SimpleDetailStrip
-            inspectedId={inspectedId}
-            mod={inspectedMod}
-            previewUrl={previewUrl}
-            activeIndex={inspectedActiveIdx}
-            issueSeverity={inspectedIssue?.severity ?? null}
-            issueSummary={inspectedIssue?.summary}
-          />
-        </>
-      )}
+        )}
+      </main>
 
       {/* Real Native 24px Bottom Status Bar */}
       <footer className="status-bar">
@@ -1087,7 +1091,9 @@ export default function App() {
           onClose={() => setRulesModalTab(null)}
           onSaveSettings={handleSaveSettings}
           onSyncOpenDbs={handleSyncOpenDbs}
+          onOpenFolder={openFolder}
           onOpenUrl={openUrl}
+          onNotify={notify}
         />
       )}
 
@@ -1095,6 +1101,7 @@ export default function App() {
         <ProfilesModal
           initialTab={profilesModalTab}
           activeMods={activeMods}
+          configDir={paths.configDir}
           onClose={() => setProfilesModalTab(null)}
           onApplyModList={(nextMods, label) => {
             updateActiveMods(nextMods);
@@ -1121,6 +1128,7 @@ export default function App() {
         <SavesModal
           activeMods={activeMods}
           modsById={modsById}
+          savesDir={paths.savesDir}
           onClose={() => setSavesOpen(false)}
           onApplyModList={(nextMods, label) => {
             updateActiveMods(nextMods);
@@ -1133,6 +1141,7 @@ export default function App() {
       {playerLogOpen && (
         <PlayerLogModal
           modsById={modsById}
+          defaultLogPath={paths.playerLogPath}
           onClose={() => setPlayerLogOpen(false)}
           onJumpToMod={focusMod}
           onOpenLogFile={openFolder}

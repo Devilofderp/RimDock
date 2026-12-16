@@ -188,6 +188,7 @@ fn build_active_graph(
                 severity: DiagnosticSeverity::Warning,
                 package_id: pkg.clone(),
                 target_package_id: None,
+                target_display_name: None,
                 source: None,
                 message: format!("Active mod '{label}' is listed in ModsConfig.xml but not installed locally."),
                 workshop_url: steam_url,
@@ -226,6 +227,7 @@ fn build_active_graph(
                     severity: DiagnosticSeverity::Warning,
                     package_id: pkg.clone(),
                     target_package_id: None,
+                    target_display_name: None,
                     source: Some(RuleSource::AboutXml),
                     message: format!(
                         "{} targets {} (installed RimWorld is {gv}).",
@@ -245,6 +247,7 @@ fn build_active_graph(
                 severity: DiagnosticSeverity::Info,
                 package_id: pkg.clone(),
                 target_package_id: None,
+                target_display_name: None,
                 source: Some(RuleSource::AboutXml),
                 message: format!(
                     "{} ({pkg}) exists in multiple mod directories; RimDock is using the {:?} copy.",
@@ -338,9 +341,10 @@ fn build_active_graph(
                                     enriched.steam_workshop_url = su;
                                 }
                             }
-                            let dep_label = enriched
-                                .display_name
-                                .as_deref()
+                            let dep_label = mods_by_id
+                                .get(&enriched.package_id)
+                                .map(|m| m.name.as_str())
+                                .or(enriched.display_name.as_deref())
                                 .unwrap_or(&enriched.package_id);
                             diagnostics.push(DiagnosticIssue {
                                 id: format!("dep:{pkg}:{}", enriched.package_id),
@@ -348,6 +352,7 @@ fn build_active_graph(
                                 severity: DiagnosticSeverity::Error,
                                 package_id: pkg.clone(),
                                 target_package_id: Some(enriched.package_id.clone()),
+                                target_display_name: Some(dep_label.to_string()),
                                 source: Some(RuleSource::AboutXml),
                                 message: format!(
                                     "{} requires '{}' ({}) which is not active.",
@@ -368,6 +373,7 @@ fn build_active_graph(
                                 inc,
                                 RuleSource::AboutXml,
                                 mods_by_id,
+                                dbs,
                                 &mut incompatible_map,
                                 &mut seen_incompat_pairs,
                                 &mut diagnostics,
@@ -384,6 +390,7 @@ fn build_active_graph(
                             RuleSource::RimPyDb,
                             &active_set,
                             mods_by_id,
+                            dbs,
                             &mut tier,
                             &mut tier_source,
                             &mut edges,
@@ -404,6 +411,7 @@ fn build_active_graph(
                             RuleSource::CommunityRules,
                             &active_set,
                             mods_by_id,
+                            dbs,
                             &mut tier,
                             &mut tier_source,
                             &mut edges,
@@ -430,9 +438,10 @@ fn build_active_graph(
                                 )),
                             ));
                         } else if seen_missing_dep_ids.insert(dep.package_id.clone()) {
-                            let dep_label = dep
-                                .display_name
-                                .as_deref()
+                            let dep_label = mods_by_id
+                                .get(&dep.package_id)
+                                .map(|m| m.name.as_str())
+                                .or(dep.display_name.as_deref())
                                 .unwrap_or(&dep.package_id);
                             diagnostics.push(DiagnosticIssue {
                                 id: format!("steam-dep:{pkg}:{}", dep.package_id),
@@ -440,6 +449,7 @@ fn build_active_graph(
                                 severity: DiagnosticSeverity::Warning,
                                 package_id: pkg.clone(),
                                 target_package_id: Some(dep.package_id.clone()),
+                                target_display_name: Some(dep_label.to_string()),
                                 source: Some(dep_src),
                                 message: format!(
                                     "{} lists Steam Workshop dependency '{}' ({}) which is not active.",
@@ -496,6 +506,7 @@ fn build_active_graph(
                                     inc,
                                     RuleSource::UserRule,
                                     mods_by_id,
+                                    dbs,
                                     &mut incompatible_map,
                                     &mut seen_incompat_pairs,
                                     &mut diagnostics,
@@ -547,6 +558,7 @@ fn apply_parsed_rule_entry(
     src: RuleSource,
     active_set: &HashSet<String>,
     mods_by_id: &HashMap<String, &ModInfo>,
+    dbs: &LoadedRuleDatabases,
     tier: &mut u8,
     tier_source: &mut Option<RuleSource>,
     edges: &mut Vec<GraphEdge>,
@@ -604,6 +616,7 @@ fn apply_parsed_rule_entry(
                 inc,
                 src,
                 mods_by_id,
+                dbs,
                 incompatible_map,
                 seen_incompat_pairs,
                 diagnostics,
@@ -612,11 +625,27 @@ fn apply_parsed_rule_entry(
     }
 }
 
+fn resolve_friendly_name(
+    pkg: &str,
+    mods_by_id: &HashMap<String, &ModInfo>,
+    dbs: &LoadedRuleDatabases,
+) -> String {
+    if let Some(m) = mods_by_id.get(pkg) {
+        return m.name.clone();
+    }
+    if let Some((Some(steam_name), _)) = dbs.lookup_steam_info_by_pkg(pkg) {
+        return steam_name;
+    }
+    pkg.to_string()
+}
+
+#[allow(clippy::too_many_arguments)]
 fn record_incompatibility(
     pkg: &str,
     target: &str,
     source: RuleSource,
     mods_by_id: &HashMap<String, &ModInfo>,
+    dbs: &LoadedRuleDatabases,
     incompatible_map: &mut HashMap<String, Vec<String>>,
     seen_pairs: &mut HashSet<(String, String)>,
     diagnostics: &mut Vec<DiagnosticIssue>,
@@ -636,17 +665,15 @@ fn record_incompatibility(
         (target.to_string(), pkg.to_string())
     };
     if seen_pairs.insert(pair) {
-        let name_a = mods_by_id.get(pkg).map(|m| m.name.as_str()).unwrap_or(pkg);
-        let name_b = mods_by_id
-            .get(target)
-            .map(|m| m.name.as_str())
-            .unwrap_or(target);
+        let name_a = resolve_friendly_name(pkg, mods_by_id, dbs);
+        let name_b = resolve_friendly_name(target, mods_by_id, dbs);
         diagnostics.push(DiagnosticIssue {
             id: format!("incompat:{pkg}:{target}"),
             kind: DiagnosticKind::Incompatible,
             severity: DiagnosticSeverity::Error,
             package_id: pkg.to_string(),
             target_package_id: Some(target.to_string()),
+            target_display_name: Some(name_b.clone()),
             source: Some(source),
             message: format!("{name_a} is marked incompatible with {name_b}."),
             workshop_url: None,
@@ -695,6 +722,7 @@ pub fn analyze_active_mods(
                     severity: DiagnosticSeverity::Warning,
                     package_id: edge.to.clone(),
                     target_package_id: Some(edge.from.clone()),
+                    target_display_name: Some(name_from.to_string()),
                     source: Some(edge.source),
                     message: format!(
                         "{name_to} should load after {name_from} (currently #{} vs #{}).",
@@ -876,6 +904,7 @@ pub fn sort_active_mods(
                         severity: DiagnosticSeverity::Warning,
                         package_id: v.clone(),
                         target_package_id: Some(u.clone()),
+                        target_display_name: Some(u_name.to_string()),
                         source: broken_src,
                         message: format!(
                             "Dependency cycle detected ({} -> {}). Broke weakest edge '{u_name} -> {v_name}' to keep all mods intact.",

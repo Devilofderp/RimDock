@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from "react";
-import { FileCode2, FolderInput, RefreshCw, X } from "lucide-react";
+import { FileCode2, FolderInput, FolderSearch, RefreshCw, X } from "lucide-react";
 import { api } from "../api";
 import type { ModInfo, SaveFileInfo, SaveModlistResult } from "../types";
 
 interface SavesModalProps {
   activeMods: string[];
   modsById: Map<string, ModInfo>;
+  savesDir?: string | null;
   onClose: () => void;
   onApplyModList: (mods: string[], label: string) => void;
   onNotify: (msg: string, kind?: "info" | "success" | "error") => void;
@@ -14,6 +15,7 @@ interface SavesModalProps {
 export const SavesModal: React.FC<SavesModalProps> = ({
   activeMods,
   modsById,
+  savesDir,
   onClose,
   onApplyModList,
   onNotify,
@@ -21,6 +23,7 @@ export const SavesModal: React.FC<SavesModalProps> = ({
   const [saves, setSaves] = useState<SaveFileInfo[]>([]);
   const [loadingList, setLoadingList] = useState(true);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [externalSavePath, setExternalSavePath] = useState<string | null>(null);
   const [saveDetail, setSaveDetail] = useState<SaveModlistResult | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
@@ -45,12 +48,35 @@ export const SavesModal: React.FC<SavesModalProps> = ({
 
   const handleSelectSave = async (fileName: string) => {
     setSelectedFile(fileName);
+    setExternalSavePath(null);
     setLoadingDetail(true);
     try {
       const res = await api.readSaveModlist(fileName, activeMods);
       setSaveDetail(res);
     } catch (e) {
       onNotify(`Failed to read save header: ${String(e)}`, "error");
+      setSaveDetail(null);
+    } finally {
+      setLoadingDetail(false);
+    }
+  };
+
+  const handleBrowseSaveFile = async () => {
+    try {
+      const picked = await api.pickFile(
+        "Select RimWorld Save File (.rws)",
+        savesDir ?? null,
+        "RimWorld Save Files",
+        ["rws"]
+      );
+      if (!picked) return;
+      setSelectedFile(null);
+      setExternalSavePath(picked);
+      setLoadingDetail(true);
+      const res = await api.readSaveModlistPath(picked, activeMods);
+      setSaveDetail(res);
+    } catch (e) {
+      onNotify(`Failed to read save file: ${String(e)}`, "error");
       setSaveDetail(null);
     } finally {
       setLoadingDetail(false);
@@ -72,7 +98,14 @@ export const SavesModal: React.FC<SavesModalProps> = ({
             <FileCode2 size={14} />
             <span>Load Modlist From Save (.rws)</span>
           </div>
-          <div style={{ display: "flex", gap: 4 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <button
+              className="btn btn-sm"
+              onClick={handleBrowseSaveFile}
+              title="Browse for any RimWorld .rws save file on disk"
+            >
+              <FolderSearch size={12} /> Browse .rws File...
+            </button>
             <button
               className="btn btn-icon btn-ghost"
               onClick={loadSaves}
@@ -97,14 +130,57 @@ export const SavesModal: React.FC<SavesModalProps> = ({
             <div className="empty-list" style={{ padding: 32 }}>
               Scanning RimWorld Saves folder...
             </div>
-          ) : saves.length === 0 ? (
+          ) : saves.length === 0 && !externalSavePath ? (
             <div className="empty-list" style={{ padding: 32 }}>
-              No <span className="mono">.rws</span> save files found in RimWorld&apos;s Saves
-              directory.
+              <div>
+                No <span className="mono">.rws</span> save files found in RimWorld&apos;s Saves
+                directory.
+              </div>
+              <button
+                className="btn btn-sm"
+                style={{ marginTop: 6 }}
+                onClick={handleBrowseSaveFile}
+              >
+                <FolderSearch size={12} /> Browse .rws File...
+              </button>
             </div>
           ) : (
             <div className="modal-split">
               <div className="modal-split-pane">
+                {externalSavePath && (
+                  <div
+                    className="list-row-card selectable selected"
+                    style={{ flexDirection: "column", alignItems: "flex-start", gap: 2 }}
+                  >
+                    <div
+                      style={{
+                        fontWeight: 600,
+                        fontSize: 12,
+                        width: "100%",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                      title={externalSavePath}
+                    >
+                      {saveDetail?.fileName || externalSavePath.split(/[\\/]/).pop()}
+                    </div>
+                    <div
+                      className="mono"
+                      style={{
+                        fontSize: 10,
+                        color: "var(--text-secondary)",
+                        width: "100%",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                      title={externalSavePath}
+                    >
+                      External: {externalSavePath}
+                    </div>
+                  </div>
+                )}
                 {saves.map((s) => (
                   <div
                     key={s.fileName}

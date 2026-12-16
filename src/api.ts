@@ -58,11 +58,20 @@ const tauriApi = {
 
   deleteProfile: (name: string) => invoke<void>("delete_profile", { name }),
 
-  exportModlist: (activeMods: string[], format: "xml" | "json") =>
+  exportModlist: (activeMods: string[], format: "xml" | "rml" | "json") =>
     invoke<string>("export_modlist", { activeMods, format }),
+
+  exportModlistFile: (
+    path: string,
+    format: "xml" | "rml" | "json",
+    activeMods: string[]
+  ) => invoke<string>("export_modlist_file", { path, format, activeMods }),
 
   importModlist: (content: string) =>
     invoke<string[]>("import_modlist", { content }),
+
+  importModlistFile: (path: string) =>
+    invoke<string[]>("import_modlist_file", { path }),
 
   listBackups: () => invoke<BackupEntry[]>("list_backups"),
 
@@ -77,7 +86,47 @@ const tauriApi = {
   readSaveModlist: (fileName: string, currentActive: string[]) =>
     invoke<SaveModlistResult>("read_save_modlist", { fileName, currentActive }),
 
+  readSaveModlistPath: (path: string, currentActive: string[]) =>
+    invoke<SaveModlistResult>("read_save_modlist_path", { path, currentActive }),
+
   analyzePlayerLog: () => invoke<PlayerLogAnalysis>("analyze_player_log"),
+
+  analyzePlayerLogPath: (path: string) =>
+    invoke<PlayerLogAnalysis>("analyze_player_log_path", { path }),
+
+  pickFolder: (title?: string, initialDir?: string | null) =>
+    invoke<string | null>("pick_folder", {
+      title: title ?? null,
+      initialDir: initialDir ?? null,
+    }),
+
+  pickFile: (
+    title?: string,
+    initialDir?: string | null,
+    filterName?: string,
+    extensions?: string[]
+  ) =>
+    invoke<string | null>("pick_file", {
+      title: title ?? null,
+      initialDir: initialDir ?? null,
+      filterName: filterName ?? null,
+      extensions: extensions ?? null,
+    }),
+
+  saveFile: (
+    title?: string,
+    initialDir?: string | null,
+    defaultName?: string,
+    filterName?: string,
+    extensions?: string[]
+  ) =>
+    invoke<string | null>("save_file", {
+      title: title ?? null,
+      initialDir: initialDir ?? null,
+      defaultName: defaultName ?? null,
+      filterName: filterName ?? null,
+      extensions: extensions ?? null,
+    }),
 
   launchRimworld: (extraArgs?: string[]) =>
     invoke<void>("launch_rimworld", { extraArgs: extraArgs ?? null }),
