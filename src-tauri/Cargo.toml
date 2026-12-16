@@ -1,6 +1,6 @@
 [package]
 name = "rimdock"
-version = "0.3.0"
+version = "0.4.0"
 description = "Fast, clean RimWorld mod manager"
 authors = ["Devilofderp"]
 license = "MIT"
@@ -29,6 +29,7 @@ chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 rfd = "0.15"
+libloading = "0.8"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"

@@ -199,6 +199,10 @@ pub struct AppSettings {
     pub max_backups: usize,
     #[serde(default)]
     pub launch_args: Vec<String>,
+    #[serde(default)]
+    pub mod_colors: HashMap<String, String>,
+    #[serde(default)]
+    pub hide_version_warnings: bool,
 }
 
 impl Default for AppSettings {
@@ -209,6 +213,8 @@ impl Default for AppSettings {
             rule_db: RuleDbSettings::default(),
             max_backups: 30,
             launch_args: Vec::new(),
+            mod_colors: HashMap::new(),
+            hide_version_warnings: false,
         }
     }
 }

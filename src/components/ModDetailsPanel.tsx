@@ -24,6 +24,7 @@ import type {
 
 interface ModDetailsPanelProps {
   advancedMode: boolean;
+  hideVersionWarnings: boolean;
   gameVersionShort?: string | null;
   inspectedId: string | null;
   previewUrl: string | null;
@@ -63,6 +64,7 @@ const EMPTY_USER_RULE: UserModRule = {
 
 export const ModDetailsPanel: React.FC<ModDetailsPanelProps> = ({
   advancedMode,
+  hideVersionWarnings,
   gameVersionShort,
   inspectedId,
   previewUrl,
@@ -117,9 +119,10 @@ export const ModDetailsPanel: React.FC<ModDetailsPanelProps> = ({
         diagnostics,
         modsById,
         activeSet,
-        gameVersionShort
+        gameVersionShort,
+        hideVersionWarnings
       ),
-    [inspectedId, mod, diagnostics, modsById, activeSet, gameVersionShort]
+    [inspectedId, mod, diagnostics, modsById, activeSet, gameVersionShort, hideVersionWarnings]
   );
 
   const candidateTargets = useMemo(() => {
@@ -384,7 +387,7 @@ export const ModDetailsPanel: React.FC<ModDetailsPanelProps> = ({
             className="meta-v-text mono"
             style={{
               color:
-                mod && !mod.supportedForGameVersion
+                mod && !mod.supportedForGameVersion && !hideVersionWarnings
                   ? "var(--warn)"
                   : "var(--text-primary)",
             }}

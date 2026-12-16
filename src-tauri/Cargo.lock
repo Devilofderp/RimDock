@@ -2926,10 +2926,11 @@ dependencies = [
 
 [[package]]
 name = "rimdock"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "directories",
+ "libloading 0.8.9",
  "quick-xml 0.37.5",
  "rayon",
  "reqwest 0.12.28",

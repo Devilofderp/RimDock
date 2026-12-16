@@ -96,14 +96,16 @@ export function getSimpleIssuesForMod(
   diagnostics: DiagnosticIssue[],
   modsById: Map<string, ModInfo>,
   activeSet: Set<string>,
-  gameVersionShort?: string | null
+  gameVersionShort?: string | null,
+  hideVersionWarnings = false
 ): SimpleDiagnosticItem[] {
   if (!pkgId) return [];
 
   const relevant = diagnostics.filter(
     (d) =>
-      d.packageId === pkgId ||
-      (d.kind === "incompatible" && d.targetPackageId === pkgId)
+      (!hideVersionWarnings || d.kind !== "versionMismatch") &&
+      (d.packageId === pkgId ||
+        (d.kind === "incompatible" && d.targetPackageId === pkgId))
   );
 
   const items: SimpleDiagnosticItem[] = [];
@@ -140,7 +142,14 @@ export function getSimpleIssuesForMod(
   }
 
   // Cover inactive mods that have version mismatch or duplicate installs cleanly.
-  if (mod && !mod.isCore && !mod.isDlc && !mod.supportedForGameVersion && !hasVersionMismatch) {
+  if (
+    !hideVersionWarnings &&
+    mod &&
+    !mod.isCore &&
+    !mod.isDlc &&
+    !mod.supportedForGameVersion &&
+    !hasVersionMismatch
+  ) {
     const versions =
       mod.supportedVersions.length > 0 ? mod.supportedVersions.join(", ") : null;
     const text =

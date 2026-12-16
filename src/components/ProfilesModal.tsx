@@ -9,6 +9,7 @@ interface ProfilesModalProps {
   configDir?: string | null;
   onClose: () => void;
   onApplyModList: (mods: string[], label: string) => void;
+  onPresetsChanged?: () => void;
   onNotify: (msg: string, kind?: "info" | "success" | "error") => void;
 }
 
@@ -18,6 +19,7 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
   configDir,
   onClose,
   onApplyModList,
+  onPresetsChanged,
   onNotify,
 }) => {
   const [tab, setTab] = useState<"profiles" | "export" | "import">(initialTab);
@@ -32,7 +34,7 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
     try {
       setProfiles(await api.listProfiles());
     } catch (e) {
-      onNotify(`Failed to list profiles: ${String(e)}`, "error");
+      onNotify(`Failed to list presets: ${String(e)}`, "error");
     }
   };
 
@@ -56,9 +58,10 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
       await api.saveProfile(profileName.trim(), activeMods);
       setProfileName("");
       await refreshProfiles();
-      onNotify("Profile saved.", "success");
+      onPresetsChanged?.();
+      onNotify("Preset saved.", "success");
     } catch (e) {
-      onNotify(`Save profile failed: ${String(e)}`, "error");
+      onNotify(`Save preset failed: ${String(e)}`, "error");
     } finally {
       setBusy(false);
     }
@@ -68,7 +71,8 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
     try {
       await api.deleteProfile(name);
       await refreshProfiles();
-      onNotify(`Deleted profile "${name}".`, "info");
+      onPresetsChanged?.();
+      onNotify(`Deleted preset "${name}".`, "info");
     } catch (e) {
       onNotify(`Delete failed: ${String(e)}`, "error");
     }
@@ -143,7 +147,7 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
         <div className="modal-header">
           <div className="modal-title">
             <Layers size={14} />
-            <span>Profiles &amp; Import / Export</span>
+            <span>Presets &amp; Import / Export</span>
           </div>
           <button className="btn btn-icon btn-ghost" onClick={onClose} aria-label="Close">
             <X size={14} />
@@ -155,7 +159,7 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
             className={`tab-btn ${tab === "profiles" ? "active" : ""}`}
             onClick={() => setTab("profiles")}
           >
-            Named Profiles ({profiles.length})
+            Saved Presets ({profiles.length})
           </button>
           <button
             className={`tab-btn ${tab === "export" ? "active" : ""}`}
@@ -178,7 +182,7 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
                 <input
                   type="text"
                   className="text-input"
-                  placeholder="New profile name (e.g. Medieval Run, Sci-Fi 1.7)..."
+                  placeholder="New preset name (e.g. Medieval Run, Sci-Fi 1.7)..."
                   value={profileName}
                   onChange={(e) => setProfileName(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && handleSaveProfile()}
@@ -194,7 +198,7 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
 
               {profiles.length === 0 ? (
                 <div className="empty-list" style={{ padding: 28 }}>
-                  No saved profiles yet. Save your active modlist above to switch playthroughs
+                  No saved presets yet. Save your active modlist above to switch playthroughs
                   quickly.
                 </div>
               ) : (
@@ -211,7 +215,7 @@ export const ProfilesModal: React.FC<ProfilesModalProps> = ({
                         <button
                           className="btn btn-sm btn-primary"
                           onClick={() => {
-                            onApplyModList(p.activeMods, `Loaded profile "${p.name}"`);
+                            onApplyModList(p.activeMods, `Loaded preset "${p.name}"`);
                             onClose();
                           }}
                         >

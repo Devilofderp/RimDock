@@ -10,12 +10,17 @@ import {
   Copy,
   Database,
   ExternalLink,
+  FileCode2,
   FolderOpen,
+  Layers,
+  Palette,
   Pin,
   Play,
   RefreshCw,
   Save,
+  SlidersHorizontal,
   Trash2,
+  X,
 } from "lucide-react";
 import { api } from "./api";
 import { ActionRail } from "./components/ActionRail";
@@ -27,7 +32,13 @@ import { PathsBar } from "./components/PathsBar";
 import { PlayerLogModal } from "./components/PlayerLogModal";
 import { ProfilesModal } from "./components/ProfilesModal";
 import { RuleSourcesDrawer } from "./components/RuleSourcesDrawer";
+import { SavePresetModal } from "./components/SavePresetModal";
 import { SavesModal } from "./components/SavesModal";
+import {
+  UnsubscribeModal,
+  type UnsubscribeTargetMod,
+} from "./components/UnsubscribeModal";
+import { MOD_COLOR_PRESETS } from "./utils/modColors";
 import { matchModSearch } from "./utils/search";
 import { formatSimpleDiagnostic } from "./utils/simpleDiagnostics";
 import type {
@@ -36,6 +47,7 @@ import type {
   DiagnosticSeverity,
   InactiveSortMode,
   ModInfo,
+  ModProfile,
   PathConfig,
   QuickFilter,
   RuleDbStatus,
@@ -54,6 +66,7 @@ interface ContextMenuState {
   y: number;
   item: ColumnModItem;
   column: "inactive" | "active";
+  targetIds: string[];
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -69,6 +82,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   },
   maxBackups: 30,
   launchArgs: [],
+  modColors: {},
+  hideVersionWarnings: false,
 };
 
 const EMPTY_USER_RULE: UserModRule = {
@@ -112,7 +127,12 @@ export default function App() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [inspectedId, setInspectedId] = useState<string | null>(null);
   const [showAllDiagnostics, setShowAllDiagnostics] = useState(false);
-  const [pathsBarOpen, setPathsBarOpen] = useState(false);
+  const [pathsBarOpen, setPathsBarOpen] = useState(true);
+  const [presets, setPresets] = useState<ModProfile[]>([]);
+  const [presetsMenuOpen, setPresetsMenuOpen] = useState(false);
+  const [savePresetOpen, setSavePresetOpen] = useState(false);
+  const [unsubTargets, setUnsubTargets] = useState<UnsubscribeTargetMod[] | null>(null);
+  const [unsubBusy, setUnsubBusy] = useState(false);
   const [requestedDetailsTab, setRequestedDetailsTab] = useState<{
     tab: "description" | "rules" | "issues";
     nonce: number;
@@ -162,6 +182,14 @@ export default function App() {
     return false;
   }, [activeMods, savedActiveMods]);
 
+  const visibleDiagnostics = useMemo(
+    () =>
+      settings.hideVersionWarnings
+        ? diagnostics.filter((d) => d.kind !== "versionMismatch")
+        : diagnostics,
+    [diagnostics, settings.hideVersionWarnings]
+  );
+
   const severityByPkg = useMemo(() => {
     const map = new Map<string, { severity: DiagnosticSeverity; summary: string }>();
     const rank = (s: DiagnosticSeverity) => (s === "error" ? 3 : s === "warning" ? 2 : 1);
@@ -174,24 +202,24 @@ export default function App() {
         map.set(pkgId, { severity: d.severity, summary });
       }
     };
-    for (const d of diagnostics) {
+    for (const d of visibleDiagnostics) {
       record(d.packageId, d);
       if (d.kind === "incompatible" && d.targetPackageId) {
         record(d.targetPackageId, d);
       }
     }
     return map;
-  }, [diagnostics, settings.advancedMode, modsById, paths.gameVersionShort]);
+  }, [visibleDiagnostics, settings.advancedMode, modsById, paths.gameVersionShort]);
 
   const diagnosticCounts = useMemo(() => {
     let errors = 0;
     let warnings = 0;
-    for (const d of diagnostics) {
+    for (const d of visibleDiagnostics) {
       if (d.severity === "error") errors++;
       else if (d.severity === "warning") warnings++;
     }
     return { errors, warnings };
-  }, [diagnostics]);
+  }, [visibleDiagnostics]);
 
   const activeDbSummary = useMemo(() => {
     const enabled: string[] = [];
@@ -236,11 +264,22 @@ export default function App() {
     };
   }, [inspectedId, modsById]);
 
+  const refreshPresets = useCallback(async () => {
+    try {
+      setPresets(await api.listProfiles());
+    } catch {
+      // Non-fatal preset list refresh failure.
+    }
+  }, []);
+
   const runScan = useCallback(
     async (showToast = false) => {
       setLoading(true);
       try {
-        const res = await api.scanWorkspace();
+        const [res, profileList] = await Promise.all([
+          api.scanWorkspace(),
+          api.listProfiles().catch(() => [] as ModProfile[]),
+        ]);
         previewCacheRef.current.clear();
         setPaths(res.paths);
         setMods(res.mods);
@@ -250,7 +289,10 @@ export default function App() {
           ...DEFAULT_SETTINGS,
           ...res.settings,
           launchArgs: res.settings.launchArgs ?? [],
+          modColors: res.settings.modColors ?? {},
+          hideVersionWarnings: res.settings.hideVersionWarnings ?? false,
         });
+        setPresets(profileList);
         setRuleDbStatus(res.ruleDbStatus);
         setUserRules(res.userRules);
         setExplanations(res.explanations);
@@ -279,18 +321,26 @@ export default function App() {
     runScan(false);
   }, [runScan]);
 
-  // Close context menu / modals on Escape or outside click
+  // Close context menu / popovers / modals on Escape or outside click
   useEffect(() => {
-    const close = () => setContextMenu(null);
+    const close = () => {
+      setContextMenu(null);
+      setPresetsMenuOpen(false);
+    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setContextMenu(null);
+        setPresetsMenuOpen(false);
         setRulesModalTab(null);
         setProfilesModalTab(null);
         setBackupsOpen(false);
         setSavesOpen(false);
         setPlayerLogOpen(false);
         setLaunchArgsOpen(false);
+        setSavePresetOpen(false);
+        if (!unsubBusy) {
+          setUnsubTargets(null);
+        }
       }
     };
     window.addEventListener("click", close);
@@ -299,7 +349,7 @@ export default function App() {
       window.removeEventListener("click", close);
       window.removeEventListener("keydown", onKey);
     };
-  }, []);
+  }, [unsubBusy]);
 
   const scheduleAnalyze = useCallback((nextActive: string[]) => {
     if (analyzeTimerRef.current) {
@@ -361,12 +411,16 @@ export default function App() {
       setActiveMods(res.sortedActiveMods);
       setExplanations(res.explanations);
       setDiagnostics(res.diagnostics);
-      const cycleNote =
-        res.cyclesBroken > 0 ? ` · broke ${res.cyclesBroken} cycle(s)` : "";
-      notify(
-        `Sorted ${res.sortedActiveMods.length} mods in ${res.sortDurationMs} ms${cycleNote}.`,
-        "success"
-      );
+      const shownDiags = settings.hideVersionWarnings
+        ? res.diagnostics.filter((d) => d.kind !== "versionMismatch")
+        : res.diagnostics;
+      const errCount = shownDiags.filter((d) => d.severity === "error").length;
+      const warnCount = shownDiags.filter((d) => d.severity === "warning").length;
+      const parts = [`Sorted ${res.sortedActiveMods.length} mods in ${res.sortDurationMs} ms`];
+      if (res.cyclesBroken > 0) parts.push(`broke ${res.cyclesBroken} cycle(s)`);
+      if (errCount > 0) parts.push(`${errCount} error${errCount === 1 ? "" : "s"}`);
+      if (warnCount > 0) parts.push(`${warnCount} warning${warnCount === 1 ? "" : "s"}`);
+      notify(`${parts.join(" · ")}.`, "success");
     } catch (e) {
       notify(`Sort failed: ${String(e)}`, "error");
     } finally {
@@ -397,7 +451,9 @@ export default function App() {
 
   const handleToggleMode = async (advancedMode: boolean) => {
     if (settings.advancedMode === advancedMode) return;
-    if (!advancedMode) {
+    if (advancedMode) {
+      setPathsBarOpen(true);
+    } else {
       setShowAllDiagnostics(false);
     }
     const next = { ...settings, advancedMode };
@@ -406,6 +462,94 @@ export default function App() {
       await api.saveAppSettings(next);
     } catch {
       // Non-fatal preference save failure.
+    }
+  };
+
+  const handleToggleHideVersionWarnings = async (hideVersionWarnings: boolean) => {
+    const next = { ...settings, hideVersionWarnings };
+    setSettings(next);
+    try {
+      await api.saveAppSettings(next);
+    } catch {
+      // Non-fatal preference save failure.
+    }
+  };
+
+  const handleSetModColors = async (pkgIds: string[], hex: string | null) => {
+    const nextColors = { ...settings.modColors };
+    for (const id of pkgIds) {
+      const key = id.toLowerCase();
+      if (hex) {
+        nextColors[key] = hex;
+      } else {
+        delete nextColors[key];
+      }
+    }
+    const next = { ...settings, modColors: nextColors };
+    setSettings(next);
+    try {
+      await api.saveAppSettings(next);
+    } catch (e) {
+      notify(`Failed to save mod color: ${String(e)}`, "error");
+    }
+  };
+
+  const handleSavePreset = async (name: string, modsToSave: string[]) => {
+    await api.saveProfile(name, modsToSave);
+    await refreshPresets();
+  };
+
+  const handleConfirmUnsubscribe = async () => {
+    if (!unsubTargets || unsubTargets.length === 0 || unsubBusy) return;
+    setUnsubBusy(true);
+    try {
+      const pfids = unsubTargets.map((t) => t.publishedFileId);
+      const res = await api.unsubscribeWorkshopItems(pfids);
+      const unsubPfidSet = new Set(res.unsubscribed);
+      const removedPkgSet = new Set(
+        unsubTargets
+          .filter((t) => unsubPfidSet.has(t.publishedFileId))
+          .map((t) => t.packageId)
+      );
+
+      let nextActive = activeMods;
+      if (removedPkgSet.size > 0) {
+        nextActive = activeMods.filter((id) => !removedPkgSet.has(id));
+      }
+
+      if (res.unsubscribed.length > 0) {
+        // Rescan installed mods while removing unsubscribed mods from activeMods cleanly.
+        const scan = await api.scanWorkspace();
+        previewCacheRef.current.clear();
+        setPaths(scan.paths);
+        setMods(scan.mods);
+        setActiveMods(nextActive);
+        setSavedActiveMods(scan.activeMods);
+        setRuleDbStatus(scan.ruleDbStatus);
+        setUserRules(scan.userRules);
+        setScanDurationMs(scan.scanDurationMs);
+        setSelectedIds((prev) => {
+          const nextSel = new Set<string>();
+          for (const id of prev) {
+            if (!removedPkgSet.has(id)) nextSel.add(id);
+          }
+          return nextSel;
+        });
+        setInspectedId((prev) => {
+          if (prev && !removedPkgSet.has(prev) && scan.mods.some((m) => m.packageId === prev)) {
+            return prev;
+          }
+          return nextActive[0] ?? scan.mods[0]?.packageId ?? null;
+        });
+        scheduleAnalyze(nextActive);
+      }
+
+      setUnsubTargets(null);
+      notify(res.message, res.failed.length === 0 ? "success" : "error");
+    } catch (e) {
+      notify(`Unsubscribe failed: ${String(e)}`, "error");
+    } finally {
+      setUnsubBusy(false);
     }
   };
 
@@ -528,10 +672,12 @@ export default function App() {
 
   const inactiveAll = useMemo<ColumnModItem[]>(() => {
     const gv = paths.gameVersionShort;
+    const hideVer = settings.hideVersionWarnings;
     const list = mods
       .filter((m) => !activeSet.has(m.packageId))
       .map((m) => {
-        const versionSummary = !m.supportedForGameVersion
+        const versionWarn = !hideVer && !m.supportedForGameVersion;
+        const versionSummary = versionWarn
           ? m.supportedVersions.length > 0
             ? gv
               ? `Made for RimWorld ${m.supportedVersions.join(", ")} (installed: ${gv}).`
@@ -543,7 +689,7 @@ export default function App() {
         return {
           packageId: m.packageId,
           modInfo: m,
-          issueSeverity: !m.supportedForGameVersion
+          issueSeverity: versionWarn
             ? ("warning" as DiagnosticSeverity)
             : m.hasDuplicateInstall
               ? ("warning" as DiagnosticSeverity)
@@ -572,23 +718,24 @@ export default function App() {
       return ma.name.toLowerCase().localeCompare(mb.name.toLowerCase());
     });
     return list;
-  }, [mods, activeSet, inactiveSortMode, paths.gameVersionShort]);
+  }, [mods, activeSet, inactiveSortMode, paths.gameVersionShort, settings.hideVersionWarnings]);
 
   const activeAll = useMemo<ColumnModItem[]>(() => {
     const gv = paths.gameVersionShort;
+    const hideVer = settings.hideVersionWarnings;
     return activeMods.map((pkgId, idx) => {
       const modInfo = modsById.get(pkgId);
       const sev = severityByPkg.get(pkgId);
-      const fallbackVersionSummary =
-        modInfo && !modInfo.supportedForGameVersion
-          ? modInfo.supportedVersions.length > 0
-            ? gv
-              ? `Made for RimWorld ${modInfo.supportedVersions.join(", ")} (installed: ${gv}).`
-              : `Made for RimWorld ${modInfo.supportedVersions.join(", ")}.`
-            : gv
-              ? `Does not declare support for RimWorld ${gv}.`
-              : "Does not declare support for the installed RimWorld version."
-          : undefined;
+      const versionWarn = Boolean(modInfo && !hideVer && !modInfo.supportedForGameVersion);
+      const fallbackVersionSummary = versionWarn && modInfo
+        ? modInfo.supportedVersions.length > 0
+          ? gv
+            ? `Made for RimWorld ${modInfo.supportedVersions.join(", ")} (installed: ${gv}).`
+            : `Made for RimWorld ${modInfo.supportedVersions.join(", ")}.`
+          : gv
+            ? `Does not declare support for RimWorld ${gv}.`
+            : "Does not declare support for the installed RimWorld version."
+        : undefined;
       return {
         packageId: pkgId,
         modInfo,
@@ -597,7 +744,7 @@ export default function App() {
           sev?.severity ??
           (!modInfo
             ? "error"
-            : !modInfo.supportedForGameVersion || modInfo.hasDuplicateInstall
+            : versionWarn || modInfo.hasDuplicateInstall
               ? "warning"
               : null),
         issueSummary:
@@ -610,7 +757,7 @@ export default function App() {
                 : undefined)),
       };
     });
-  }, [activeMods, modsById, severityByPkg, paths.gameVersionShort]);
+  }, [activeMods, modsById, severityByPkg, paths.gameVersionShort, settings.hideVersionWarnings]);
 
   const applyColumnFilters = (
     items: ColumnModItem[],
@@ -643,15 +790,58 @@ export default function App() {
     column: "inactive" | "active"
   ) => {
     e.preventDefault();
+    setPresetsMenuOpen(false);
     setInspectedId(item.packageId);
-    setSelectedIds(new Set([item.packageId]));
+
+    const columnItems = column === "inactive" ? filteredInactive : filteredActive;
+    let targetIds: string[];
+    if (selectedIds.has(item.packageId)) {
+      const selectedInColumn = columnItems
+        .filter((it) => selectedIds.has(it.packageId))
+        .map((it) => it.packageId);
+      targetIds = selectedInColumn.length > 0 ? selectedInColumn : [item.packageId];
+    } else {
+      targetIds = [item.packageId];
+      setSelectedIds(new Set(targetIds));
+    }
+
     setContextMenu({
-      x: Math.min(e.clientX, window.innerWidth - 220),
-      y: Math.min(e.clientY, window.innerHeight - 280),
+      x: Math.min(e.clientX, window.innerWidth - 260),
+      y: Math.min(e.clientY, window.innerHeight - 380),
       item,
       column,
+      targetIds,
     });
   };
+
+  const contextWorkshopTargets = useMemo<UnsubscribeTargetMod[]>(() => {
+    if (!contextMenu) return [];
+    const seen = new Set<string>();
+    const out: UnsubscribeTargetMod[] = [];
+    for (const pkgId of contextMenu.targetIds) {
+      const mod = modsById.get(pkgId);
+      const pfid = mod?.publishedFileId?.trim();
+      if (!mod || !pfid || seen.has(pfid)) continue;
+      seen.add(pfid);
+      out.push({
+        packageId: pkgId,
+        name: mod.name,
+        publishedFileId: pfid,
+        isActive: activeSet.has(pkgId),
+      });
+    }
+    return out;
+  }, [contextMenu, modsById, activeSet]);
+
+  const contextSharedColor = useMemo(() => {
+    if (!contextMenu || contextMenu.targetIds.length === 0) return null;
+    const first = settings.modColors[contextMenu.targetIds[0]] ?? null;
+    if (!first) return null;
+    for (const id of contextMenu.targetIds) {
+      if ((settings.modColors[id] ?? null) !== first) return null;
+    }
+    return first;
+  }, [contextMenu, settings.modColors]);
 
   const hasPathOverrides = Boolean(
     settings.pathOverrides.gameDir ||
@@ -698,7 +888,9 @@ export default function App() {
                   <CheckCircle2 size={12} />
                 )}
                 {diagnosticCounts.errors > 0
-                  ? `${diagnosticCounts.errors} err · ${diagnosticCounts.warnings} warn`
+                  ? diagnosticCounts.warnings > 0
+                    ? `${diagnosticCounts.errors} err · ${diagnosticCounts.warnings} warn`
+                    : `${diagnosticCounts.errors} error${diagnosticCounts.errors === 1 ? "" : "s"}`
                   : diagnosticCounts.warnings > 0
                     ? `${diagnosticCounts.warnings} warning${diagnosticCounts.warnings === 1 ? "" : "s"}`
                     : "Order OK"}
@@ -718,6 +910,108 @@ export default function App() {
         </div>
 
         <div className="top-right">
+          {/* Presets Menu (First-class in BOTH Simple & Advanced Mode) */}
+          <div
+            className="presets-dropdown-wrap"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              className={`btn btn-sm ${presetsMenuOpen ? "btn-active" : ""}`}
+              disabled={loading}
+              onClick={() => {
+                setContextMenu(null);
+                setPresetsMenuOpen((v) => !v);
+              }}
+              title="Switch, save, or load modlist presets"
+              aria-expanded={presetsMenuOpen}
+              aria-haspopup="menu"
+            >
+              <Layers size={12} />
+              Presets{presets.length > 0 ? ` (${presets.length})` : ""}
+              <ChevronDown size={12} />
+            </button>
+
+            {presetsMenuOpen && (
+              <div className="presets-menu" role="menu">
+                <div className="presets-menu-section-label">Saved Presets</div>
+                {presets.length === 0 ? (
+                  <div className="presets-menu-empty">No saved presets yet</div>
+                ) : (
+                  <div className="presets-menu-list">
+                    {presets.map((p) => (
+                      <button
+                        key={p.name}
+                        className="context-item presets-menu-item"
+                        role="menuitem"
+                        onClick={() => {
+                          updateActiveMods(p.activeMods);
+                          notify(
+                            `Loaded preset "${p.name}" (${p.modCount} mods). Click Save to write ModsConfig.xml.`,
+                            "success"
+                          );
+                          setPresetsMenuOpen(false);
+                        }}
+                      >
+                        <span className="presets-menu-name" title={p.name}>
+                          {p.name}
+                        </span>
+                        <span className="mono presets-menu-count">{p.modCount}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="context-sep" />
+
+                <button
+                  className="context-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setPresetsMenuOpen(false);
+                    setSavePresetOpen(true);
+                  }}
+                >
+                  <Save size={13} /> Save Current as Preset...
+                </button>
+                <button
+                  className="context-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setPresetsMenuOpen(false);
+                    setSavesOpen(true);
+                  }}
+                >
+                  <FileCode2 size={13} /> Load from Save (.rws)...
+                </button>
+                <button
+                  className="context-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setPresetsMenuOpen(false);
+                    setProfilesModalTab("profiles");
+                  }}
+                >
+                  <SlidersHorizontal size={13} /> Manage Presets...
+                </button>
+              </div>
+            )}
+          </div>
+
+          <label
+            className="top-toggle"
+            title="Hide outdated RimWorld version warnings while keeping errors visible"
+          >
+            <input
+              type="checkbox"
+              className="toggle-checkbox"
+              checked={settings.hideVersionWarnings}
+              onChange={(e) => handleToggleHideVersionWarnings(e.target.checked)}
+            />
+            <span>Hide version warnings</span>
+          </label>
+
+          <span className="top-divider" />
+
           {!settings.advancedMode && (
             <>
               <button
@@ -796,6 +1090,7 @@ export default function App() {
         {/* Zone 1: Persistent Left Mod Details & Preview Panel */}
         <ModDetailsPanel
           advancedMode={settings.advancedMode}
+          hideVersionWarnings={settings.hideVersionWarnings}
           gameVersionShort={paths.gameVersionShort}
           inspectedId={inspectedId}
           previewUrl={previewUrl}
@@ -803,7 +1098,7 @@ export default function App() {
           modsById={modsById}
           activeMods={activeMods}
           explanations={explanations}
-          diagnostics={diagnostics}
+          diagnostics={visibleDiagnostics}
           userRules={userRules}
           showAllDiagnostics={showAllDiagnostics}
           onToggleShowAllDiagnostics={setShowAllDiagnostics}
@@ -830,6 +1125,8 @@ export default function App() {
           selectedIds={selectedIds}
           inspectedId={inspectedId}
           userRules={userRules}
+          modColors={settings.modColors}
+          hideVersionWarnings={settings.hideVersionWarnings}
           gameVersionShort={paths.gameVersionShort}
           onSelect={(ids, primary) => {
             setSelectedIds(ids);
@@ -855,6 +1152,8 @@ export default function App() {
           selectedIds={selectedIds}
           inspectedId={inspectedId}
           userRules={userRules}
+          modColors={settings.modColors}
+          hideVersionWarnings={settings.hideVersionWarnings}
           gameVersionShort={paths.gameVersionShort}
           onSelect={(ids, primary) => {
             setSelectedIds(ids);
@@ -951,20 +1250,26 @@ export default function App() {
             className="context-item"
             onClick={() => {
               if (contextMenu.column === "inactive") {
-                handleActivateIds([contextMenu.item.packageId]);
+                handleActivateIds(contextMenu.targetIds);
               } else {
-                handleDeactivateIds([contextMenu.item.packageId]);
+                handleDeactivateIds(contextMenu.targetIds);
               }
               setContextMenu(null);
             }}
           >
             {contextMenu.column === "inactive" ? (
               <>
-                <ArrowLeftRight size={13} /> Activate Mod
+                <ArrowLeftRight size={13} />
+                {contextMenu.targetIds.length > 1
+                  ? `Activate ${contextMenu.targetIds.length} Mods`
+                  : "Activate Mod"}
               </>
             ) : (
               <>
-                <Trash2 size={13} /> Remove from Active
+                <Trash2 size={13} />
+                {contextMenu.targetIds.length > 1
+                  ? `Remove ${contextMenu.targetIds.length} Mods from Active`
+                  : "Remove from Active"}
               </>
             )}
           </button>
@@ -981,6 +1286,67 @@ export default function App() {
               <Database size={13} /> Inspect in Advanced Mode
             </button>
           )}
+
+          <div className="context-sep" />
+
+          {/* RimPy-Style Set Color Swatch Row (Single or Multi-Select, Both Modes) */}
+          <div className="context-color-block">
+            <div className="context-color-label">
+              <Palette size={12} />
+              <span>
+                {contextMenu.targetIds.length > 1
+                  ? `Set Color (${contextMenu.targetIds.length} mods)`
+                  : "Set Color"}
+              </span>
+            </div>
+            <div className="color-swatch-row">
+              <button
+                className={`color-swatch color-swatch-clear ${
+                  !contextSharedColor ? "active" : ""
+                }`}
+                title="Clear custom color"
+                aria-label="Clear custom color"
+                onClick={() => {
+                  handleSetModColors(contextMenu.targetIds, null);
+                  setContextMenu(null);
+                }}
+              >
+                <X size={10} />
+              </button>
+              {MOD_COLOR_PRESETS.map((preset) => (
+                <button
+                  key={preset.name}
+                  className={`color-swatch ${
+                    contextSharedColor?.toLowerCase() === preset.hex.toLowerCase()
+                      ? "active"
+                      : ""
+                  }`}
+                  style={{ backgroundColor: preset.hex }}
+                  title={preset.name}
+                  aria-label={`Set color to ${preset.name}`}
+                  onClick={() => {
+                    handleSetModColors(contextMenu.targetIds, preset.hex);
+                    setContextMenu(null);
+                  }}
+                />
+              ))}
+              <label
+                className="color-picker-swatch"
+                title="Choose custom color..."
+                aria-label="Choose custom color"
+              >
+                <input
+                  type="color"
+                  className="color-picker-input"
+                  value={contextSharedColor || "#4a7fb5"}
+                  onChange={(e) => {
+                    handleSetModColors(contextMenu.targetIds, e.target.value);
+                  }}
+                />
+                <span className="color-picker-glyph">+</span>
+              </label>
+            </div>
+          </div>
 
           <div className="context-sep" />
 
@@ -1024,6 +1390,24 @@ export default function App() {
           >
             <Copy size={13} /> Copy PackageId
           </button>
+
+          {contextWorkshopTargets.length > 0 && (
+            <>
+              <div className="context-sep" />
+              <button
+                className="context-item context-item-danger"
+                onClick={() => {
+                  setUnsubTargets(contextWorkshopTargets);
+                  setContextMenu(null);
+                }}
+              >
+                <Trash2 size={13} />
+                {contextWorkshopTargets.length === 1
+                  ? "Unsubscribe from Steam Workshop..."
+                  : `Unsubscribe ${contextWorkshopTargets.length} Workshop mods...`}
+              </button>
+            </>
+          )}
 
           {settings.advancedMode &&
             contextMenu.item.modInfo &&
@@ -1107,7 +1491,33 @@ export default function App() {
             updateActiveMods(nextMods);
             notify(`${label}. Click Save to write ModsConfig.xml.`, "success");
           }}
+          onPresetsChanged={refreshPresets}
           onNotify={notify}
+        />
+      )}
+
+      {savePresetOpen && (
+        <SavePresetModal
+          activeModCount={activeMods.length}
+          onCancel={() => setSavePresetOpen(false)}
+          onSave={async (name) => {
+            try {
+              await handleSavePreset(name, activeMods);
+              notify(`Saved preset "${name}" (${activeMods.length} mods).`, "success");
+            } catch (e) {
+              notify(`Failed to save preset: ${String(e)}`, "error");
+              throw e;
+            }
+          }}
+        />
+      )}
+
+      {unsubTargets && (
+        <UnsubscribeModal
+          targets={unsubTargets}
+          busy={unsubBusy}
+          onCancel={() => setUnsubTargets(null)}
+          onConfirm={handleConfirmUnsubscribe}
         />
       )}
 
@@ -1134,6 +1544,7 @@ export default function App() {
             updateActiveMods(nextMods);
             notify(`${label}. Click Save to write ModsConfig.xml.`, "success");
           }}
+          onSaveAsPreset={handleSavePreset}
           onNotify={notify}
         />
       )}

@@ -126,6 +126,14 @@ export interface AppSettings {
   ruleDb: RuleDbSettings;
   maxBackups: number;
   launchArgs: string[];
+  modColors: Record<string, string>;
+  hideVersionWarnings: boolean;
+}
+
+export interface UnsubscribeResult {
+  unsubscribed: string[];
+  failed: string[];
+  message: string;
 }
 
 export interface SortEdge {

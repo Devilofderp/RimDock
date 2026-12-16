@@ -9,11 +9,12 @@ use crate::paths::{detect_paths, find_rimworld_executable, rimdock_data_dir, RIM
 use crate::rules_db::{self, LoadedRuleDatabases};
 use crate::scanner::{normalize_pkg, scan_all_mods};
 use crate::sorter::{analyze_active_mods, sort_active_mods};
+use crate::steam_ugc::{self, UnsubscribeResult, STEAM_UNSUB_FLAG};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tauri::State;
 
 pub struct AppState {
@@ -216,9 +217,22 @@ pub fn save_mods_config(
 
 #[tauri::command]
 pub fn save_app_settings(
-    settings: AppSettings,
+    mut settings: AppSettings,
     state: State<'_, AppState>,
 ) -> Result<AppSettings, String> {
+    settings.mod_colors = settings
+        .mod_colors
+        .into_iter()
+        .filter_map(|(k, v)| {
+            let key = normalize_pkg(&k);
+            let val = v.trim().to_string();
+            if key.is_empty() || val.is_empty() {
+                None
+            } else {
+                Some((key, val))
+            }
+        })
+        .collect();
     config_io::save_settings(&state.data_dir, &settings)?;
     let mut cache = state.inner.lock().map_err(|e| e.to_string())?;
     cache.settings = settings.clone();
@@ -674,6 +688,87 @@ pub fn open_external_url(url: String) -> Result<(), String> {
         return Err("Only http, https, and steam URLs are allowed".to_string());
     }
     open_target(trimmed)
+}
+
+#[tauri::command]
+pub async fn unsubscribe_workshop_items(
+    published_file_ids: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<UnsubscribeResult, String> {
+    let mut clean_ids = Vec::new();
+    let mut seen = HashSet::new();
+    for raw in published_file_ids {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        match trimmed.parse::<u64>() {
+            Ok(id) if id > 0 => {
+                let s = id.to_string();
+                if seen.insert(s.clone()) {
+                    clean_ids.push(s);
+                }
+            }
+            _ => {
+                return Err(format!("Invalid Steam Workshop ID '{trimmed}'."));
+            }
+        }
+    }
+
+    if clean_ids.is_empty() {
+        return Err("Select at least one Steam Workshop mod to unsubscribe.".to_string());
+    }
+
+    let game_dir = {
+        let cache = state.inner.lock().map_err(|e| e.to_string())?;
+        cache.paths.game_dir.clone()
+    }
+    .filter(|s| !s.trim().is_empty())
+    .ok_or_else(|| {
+        "RimWorld Game Folder is not configured. Set it in Paths or Settings.".to_string()
+    })?;
+
+    // Fast pre-check so missing steam_api64.dll fails immediately with a clear error.
+    steam_ugc::resolve_steam_api_dll(Path::new(&game_dir))?;
+
+    let exe_path = std::env::current_exe()
+        .map_err(|e| format!("Could not locate RimDock executable for Steam helper: {e}"))?;
+
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let mut cmd = Command::new(&exe_path);
+        cmd.arg(STEAM_UNSUB_FLAG)
+            .arg(&game_dir)
+            .args(&clean_ids)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let output = cmd
+            .output()
+            .map_err(|e| format!("Failed to start Steam Workshop helper: {e}"))?;
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let parsed = steam_ugc::parse_unsub_worker_output(&stdout, &stderr, output.status.success())?;
+
+        // Give Steam a moment to begin removing unsubscribed Workshop folders before rescanning.
+        if !parsed.unsubscribed.is_empty() {
+            std::thread::sleep(Duration::from_millis(1500));
+        }
+
+        Ok::<UnsubscribeResult, String>(parsed)
+    })
+    .await
+    .map_err(|e| format!("Steam Workshop helper task failed: {e}"))??;
+
+    Ok(result)
 }
 
 fn open_target(target: &str) -> Result<(), String> {

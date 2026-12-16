@@ -246,6 +246,105 @@ body,
   color: var(--text-primary);
 }
 
+.btn-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+/* Top Bar Presets Dropdown & Compact Toggle */
+.presets-dropdown-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.presets-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 65;
+  min-width: 228px;
+  max-width: 280px;
+  background: var(--bg-toolbar);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+  padding: 3px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.48);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.presets-menu-section-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  padding: 4px 8px 2px;
+}
+
+.presets-menu-empty {
+  padding: 5px 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.presets-menu-list {
+  max-height: 210px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.presets-menu-item {
+  justify-content: space-between;
+}
+
+.presets-menu-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.presets-menu-count {
+  color: var(--text-muted);
+  font-size: 10.5px;
+  flex-shrink: 0;
+}
+
+.presets-menu-item:hover .presets-menu-count {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.top-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-control);
+  background: var(--bg-control);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.top-toggle:hover {
+  background: var(--bg-control-hover);
+  color: var(--text-primary);
+}
+
+.top-toggle .toggle-checkbox {
+  width: 12px;
+  height: 12px;
+}
+
 /* Segmented Mode Switch (Native Flat Control) */
 .mode-switch {
   display: inline-flex;
@@ -607,7 +706,7 @@ body,
   align-items: center;
   gap: 6px;
   padding: 0 8px 0 6px;
-  border-left: 2px solid transparent;
+  border-left: 3px solid transparent;
   border-bottom: 1px solid var(--border-subtle);
   cursor: pointer;
   background: var(--bg-well);
@@ -617,16 +716,70 @@ body,
   background: var(--bg-row-alt);
 }
 
+/* Official Core / DLC distinguished matte steel-gold tint (when no custom color) */
+.mod-row.is-official-row {
+  background: #1e211c;
+  border-left-color: #8f8255;
+}
+
+.mod-row.is-official-row.alt {
+  background: #22251f;
+}
+
+/* Version mismatch / warning matte amber tint */
 .mod-row.sev-warning {
+  background: #272015;
   border-left-color: var(--warn);
 }
 
+.mod-row.sev-warning.alt {
+  background: #2b2417;
+}
+
+/* Custom user per-mod matte color (overrides official/warning tint, preserves error indicators) */
+.mod-row.has-custom-color {
+  background: var(--row-custom-bg);
+  border-left-color: var(--row-custom-bar);
+}
+
+.mod-row.has-custom-color.alt {
+  background: var(--row-custom-bg-alt);
+}
+
+/* Real errors matte crimson tint */
 .mod-row.sev-error {
+  background: #2b181a;
   border-left-color: var(--error);
+}
+
+.mod-row.sev-error.alt {
+  background: #301b1e;
+}
+
+/* Keep custom user bar/tint when user explicitly colored an errored mod, while ERR badge + red text remain unmistakable */
+.mod-row.has-custom-color.sev-error {
+  background: var(--row-custom-bg);
+  border-left-color: var(--row-custom-bar);
 }
 
 .mod-row:hover {
   background: var(--bg-row-hover);
+}
+
+.mod-row.is-official-row:hover {
+  background: #292d25;
+}
+
+.mod-row.sev-warning:hover {
+  background: #332a1c;
+}
+
+.mod-row.sev-error:hover {
+  background: #3a2124;
+}
+
+.mod-row.has-custom-color:hover {
+  background: var(--row-custom-bg-hover);
 }
 
 .mod-row.selected {
@@ -637,6 +790,21 @@ body,
 .mod-row.inspected {
   background: var(--bg-row-inspected);
   border-left-color: var(--accent-hover);
+}
+
+.mod-row.has-custom-color.selected,
+.mod-row.has-custom-color.inspected {
+  border-left-color: var(--row-custom-bar);
+}
+
+.mod-row.sev-error.selected,
+.mod-row.sev-error.inspected {
+  border-left-color: var(--error);
+}
+
+.mod-row.has-custom-color.sev-error.selected,
+.mod-row.has-custom-color.sev-error.inspected {
+  border-left-color: var(--row-custom-bar);
 }
 
 .mod-row.drop-before {
@@ -680,15 +848,19 @@ body,
 
 .mod-name.is-official {
   font-weight: 600;
-  color: #cfdceb;
+  color: #e4dec6;
+}
+
+.mod-name.is-custom-colored {
+  color: var(--row-custom-text);
 }
 
 .mod-name.is-error {
-  color: #e29090;
+  color: #eba0a0;
 }
 
 .mod-name.is-warn {
-  color: #dfbe75;
+  color: #e5c67d;
 }
 
 .mod-name.is-missing {
@@ -713,7 +885,16 @@ body,
 }
 
 .row-flag.flag-official {
-  color: #82abd4;
+  color: #c7b87e;
+}
+
+.row-flag.flag-err {
+  color: #f09a9a;
+  background: #3d1d20;
+  border: 1px solid #7c373c;
+  border-radius: 2px;
+  padding: 0 3px;
+  line-height: 1.3;
 }
 
 .row-flag.flag-local {
@@ -1311,10 +1492,107 @@ body,
   color: #ffffff;
 }
 
+.context-item-danger {
+  color: #e69a9a;
+}
+
+.context-item-danger:hover {
+  background: #8f353a;
+  color: #ffffff;
+}
+
 .context-sep {
   height: 1px;
   background: var(--border-pane);
   margin: 3px 2px;
+}
+
+.context-color-block {
+  padding: 4px 8px 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.context-color-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.color-swatch-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.color-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  cursor: pointer;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.color-swatch:hover {
+  border-color: #ffffff;
+}
+
+.color-swatch.active {
+  outline: 1px solid #ffffff;
+  outline-offset: 1px;
+}
+
+.color-swatch-clear {
+  background: var(--bg-well);
+  color: var(--text-secondary);
+  border-color: var(--border-control);
+}
+
+.color-picker-swatch {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  border-radius: 2px;
+  border: 1px dashed var(--border-control);
+  background: var(--bg-control);
+  color: var(--text-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.color-picker-swatch:hover {
+  border-color: var(--text-primary);
+  color: var(--text-primary);
+}
+
+.color-picker-input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  border: none;
+  padding: 0;
+}
+
+.color-picker-glyph {
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
 }
 
 /* =========================================================
@@ -1391,6 +1669,55 @@ body,
   background: var(--bg-toolbar);
   border-top: 1px solid var(--border-pane);
   flex-shrink: 0;
+}
+
+.modal-footer-split {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.save-preset-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.save-preset-input {
+  max-width: 210px;
+  height: 26px;
+}
+
+.unsub-mod-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 200px;
+  overflow-y: auto;
+  padding: 6px 8px;
+  border: 1px solid var(--border-pane);
+  border-radius: var(--radius);
+  background: var(--bg-well);
+}
+
+.unsub-mod-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  padding: 2px 0;
+}
+
+.unsub-mod-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  font-weight: 500;
+  color: var(--text-primary);
 }
 
 .list-row-card {

@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowLeft, ArrowRight, Search, X } from "lucide-react";
+import { computeRowColorStyle } from "../utils/modColors";
 import type {
   DiagnosticSeverity,
   InactiveSortMode,
@@ -31,6 +32,8 @@ interface ModColumnProps {
   selectedIds: Set<string>;
   inspectedId: string | null;
   userRules: Record<string, UserModRule>;
+  modColors: Record<string, string>;
+  hideVersionWarnings: boolean;
   gameVersionShort?: string | null;
   onSelect: (ids: Set<string>, primaryId: string | null) => void;
   onTransfer: (ids: string[], insertAtIndex?: number) => void;
@@ -56,6 +59,8 @@ export const ModColumn: React.FC<ModColumnProps> = ({
   selectedIds,
   inspectedId,
   userRules,
+  modColors,
+  hideVersionWarnings,
   gameVersionShort,
   onSelect,
   onTransfer,
@@ -326,6 +331,9 @@ export const ModColumn: React.FC<ModColumnProps> = ({
               const mod = item.modInfo;
               const verInfo = formatBestVersion(mod);
               const userRule = userRules[item.packageId];
+              const customHex = modColors[item.packageId];
+              const customStyle = customHex ? computeRowColorStyle(customHex) : undefined;
+              const isOfficial = Boolean(mod && (mod.isCore || mod.isDlc));
               const isDropBefore =
                 dropHint?.index === vRow.index && dropHint.position === "before";
               const isDropAfter =
@@ -334,11 +342,10 @@ export const ModColumn: React.FC<ModColumnProps> = ({
               const nameClass = [
                 "mod-name",
                 !mod ? "is-missing" : "",
-                mod && (mod.isCore || mod.isDlc) ? "is-official" : "",
+                isOfficial && !customStyle ? "is-official" : "",
                 mod && item.issueSeverity === "error" ? "is-error" : "",
-                mod && item.issueSeverity === "warning" && !mod.supportedForGameVersion
-                  ? "is-warn"
-                  : "",
+                mod && item.issueSeverity === "warning" && !customStyle ? "is-warn" : "",
+                customStyle && item.issueSeverity !== "error" ? "is-custom-colored" : "",
               ]
                 .filter(Boolean)
                 .join(" ");
@@ -356,6 +363,8 @@ export const ModColumn: React.FC<ModColumnProps> = ({
                   className={[
                     "mod-row",
                     vRow.index % 2 === 1 ? "alt" : "",
+                    isOfficial ? "is-official-row" : "",
+                    customStyle ? "has-custom-color" : "",
                     item.issueSeverity === "error"
                       ? "sev-error"
                       : item.issueSeverity === "warning"
@@ -369,6 +378,7 @@ export const ModColumn: React.FC<ModColumnProps> = ({
                     .filter(Boolean)
                     .join(" ")}
                   style={{
+                    ...customStyle,
                     transform: `translateY(${vRow.start}px)`,
                   }}
                   title={item.issueSummary || mod?.rawPackageId || item.packageId}
@@ -384,6 +394,14 @@ export const ModColumn: React.FC<ModColumnProps> = ({
                   </div>
 
                   <div className="mod-meta-right">
+                    {item.issueSeverity === "error" && (
+                      <span
+                        className="row-flag flag-err"
+                        title={item.issueSummary || "Mod error detected"}
+                      >
+                        ERR
+                      </span>
+                    )}
                     {userRule?.loadTop && <span className="row-flag flag-pin">TOP</span>}
                     {userRule?.loadBottom && <span className="row-flag flag-pin">BOT</span>}
                     {mod?.hasDuplicateInstall && (
@@ -391,16 +409,20 @@ export const ModColumn: React.FC<ModColumnProps> = ({
                         DUP
                       </span>
                     )}
-                    {(mod?.isCore || mod?.isDlc) && (
+                    {isOfficial && (
                       <span className="row-flag flag-official">
-                        {mod.isCore ? "CORE" : "DLC"}
+                        {mod?.isCore ? "CORE" : "DLC"}
                       </span>
                     )}
                     {mod?.source === "local" && (
                       <span className="row-flag flag-local">LOC</span>
                     )}
                     {verInfo && (
-                      <span className={`row-ver ${verInfo.ok ? "" : "old"}`}>
+                      <span
+                        className={`row-ver ${
+                          !verInfo.ok && !hideVersionWarnings ? "old" : ""
+                        }`}
+                      >
                         {verInfo.label}
                       </span>
                     )}

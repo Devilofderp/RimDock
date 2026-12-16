@@ -100,7 +100,7 @@ export const ActionRail: React.FC<ActionRailProps> = ({
       <div className="rail-divider" />
       <div className="rail-section-label">Lists</div>
       <button className="rail-btn" onClick={onOpenProfiles}>
-        <Layers size={13} /> Profiles
+        <Layers size={13} /> Presets
       </button>
       <button className="rail-btn" onClick={onOpenFromSave}>
         <FileCode2 size={13} /> From Save (.rws)

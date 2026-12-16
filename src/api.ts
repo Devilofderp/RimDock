@@ -12,6 +12,7 @@ import type {
   ScanWorkspaceResult,
   SortExplanation,
   SortResult,
+  UnsubscribeResult,
   UserModRule,
 } from "./types";
 
@@ -135,6 +136,9 @@ const tauriApi = {
     invoke<void>("open_path_in_explorer", { path }),
 
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
+
+  unsubscribeWorkshopItems: (publishedFileIds: string[]) =>
+    invoke<UnsubscribeResult>("unsubscribe_workshop_items", { publishedFileIds }),
 };
 
 // Proxy lets browser-based visual verification inject realistic mock data cleanly

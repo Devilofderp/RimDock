@@ -465,6 +465,38 @@ export const RuleSourcesDrawer: React.FC<RuleSourcesDrawerProps> = ({
               })}
 
               <div className="detail-section">
+                <div className="detail-section-hdr">Display</div>
+                <label
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    cursor: "pointer",
+                    fontSize: 12,
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    className="toggle-checkbox"
+                    checked={draft.hideVersionWarnings}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        hideVersionWarnings: e.target.checked,
+                      }))
+                    }
+                  />
+                  <span>
+                    Hide version warnings{" "}
+                    <span style={{ color: "var(--text-secondary)", fontSize: 11 }}>
+                      (suppresses outdated RimWorld version warnings while keeping real errors visible)
+                    </span>
+                  </span>
+                </label>
+              </div>
+
+              <div className="detail-section">
                 <div className="detail-section-hdr">Detected Environment</div>
                 <div className="meta-table" style={{ padding: 0, border: "none", background: "transparent" }}>
                   <span className="meta-k">ModsConfig</span>

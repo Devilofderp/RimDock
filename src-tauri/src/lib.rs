@@ -6,6 +6,7 @@ pub mod paths;
 pub mod rules_db;
 pub mod scanner;
 pub mod sorter;
+pub mod steam_ugc;
 
 use commands::AppState;
 
@@ -42,6 +43,7 @@ pub fn run() {
             commands::launch_rimworld,
             commands::open_path_in_explorer,
             commands::open_external_url,
+            commands::unsubscribe_workshop_items,
         ])
         .run(tauri::generate_context!())
         .expect("error while running RimDock");

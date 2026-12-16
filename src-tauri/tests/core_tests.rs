@@ -1,15 +1,19 @@
 use rimdock_lib::config_io::{
     delete_profile, export_modlist_string, export_modlist_to_file, import_modlist_from_file,
-    import_modlist_string, list_backups, list_profiles, read_mods_config, restore_backup,
-    save_profile, write_mods_config_atomic,
+    import_modlist_string, list_backups, list_profiles, load_settings, read_mods_config,
+    restore_backup, save_profile, save_settings, write_mods_config_atomic,
 };
 use rimdock_lib::diagnostics_io::{
     analyze_player_log_file, analyze_player_log_reader, base64_encode, list_save_files,
     read_mod_preview_data_url, read_save_modlist,
 };
 use rimdock_lib::models::{
-    DiagnosticKind, LogIssueCategory, ModDependency, ModInfo, ModSource, ModsConfigData,
-    PathConfig, PathOverrides, RuleDbSettings, RuleSource, UserModRule,
+    AppSettings, DiagnosticKind, LogIssueCategory, ModDependency, ModInfo, ModSource,
+    ModsConfigData, PathConfig, PathOverrides, RuleDbSettings, RuleSource, UserModRule,
+};
+use rimdock_lib::steam_ugc::{
+    execute_steam_unsub, parse_steam_unsub_args, parse_unsub_worker_output, resolve_steam_api_dll,
+    SteamUnsubArgs, UnsubscribeResult,
 };
 use rimdock_lib::paths::{
     detect_paths, find_player_log_in_user_dir, find_rimworld_executable, parse_library_folders_vdf,
@@ -903,4 +907,124 @@ fn diagnostics_populate_target_display_name_for_incompat_and_missing_dep() {
         .expect("should emit missing dependency diagnostic");
     assert_eq!(missing_dep.target_package_id.as_deref(), Some("author.framework"));
     assert_eq!(missing_dep.target_display_name.as_deref(), Some("Shared Framework"));
+}
+
+#[test]
+fn settings_persist_mod_colors_and_hide_version_warnings_with_legacy_fallback() {
+    let tmp = TempDir::new().unwrap();
+    let data_dir = tmp.path();
+
+    // Legacy v0.3.0 settings JSON without modColors or hideVersionWarnings must load cleanly with defaults.
+    let legacy_json = r#"{
+      "advancedMode": true,
+      "pathOverrides": {},
+      "ruleDb": {
+        "useAboutXml": true,
+        "useRimpyDb": true,
+        "useCommunityRules": true,
+        "useSteamDb": true,
+        "useUserRules": true,
+        "priorityOrder": ["steamDb", "communityRules", "rimPyDb", "aboutXml", "userRule"]
+      },
+      "maxBackups": 25,
+      "launchArgs": ["-popupwindow"]
+    }"#;
+    fs::write(data_dir.join("settings.json"), legacy_json).unwrap();
+
+    let loaded_legacy = load_settings(data_dir);
+    assert!(loaded_legacy.advanced_mode);
+    assert_eq!(loaded_legacy.max_backups, 25);
+    assert!(loaded_legacy.mod_colors.is_empty());
+    assert!(!loaded_legacy.hide_version_warnings);
+
+    // Save v0.4.0 settings with custom mod colors and hideVersionWarnings enabled.
+    let mut updated = AppSettings::default();
+    updated.advanced_mode = true;
+    updated.hide_version_warnings = true;
+    updated
+        .mod_colors
+        .insert("brrainz.harmony".to_string(), "#4a7fb5".to_string());
+    updated
+        .mod_colors
+        .insert("author.coolmod".to_string(), "#4c8a62".to_string());
+
+    save_settings(data_dir, &updated).unwrap();
+    let reloaded = load_settings(data_dir);
+    assert!(reloaded.hide_version_warnings);
+    assert_eq!(
+        reloaded.mod_colors.get("brrainz.harmony").map(String::as_str),
+        Some("#4a7fb5")
+    );
+    assert_eq!(
+        reloaded.mod_colors.get("author.coolmod").map(String::as_str),
+        Some("#4c8a62")
+    );
+}
+
+#[test]
+fn steam_unsub_arg_parsing_json_output_and_missing_dll_handling() {
+    // 1. Normal GUI args return None.
+    assert!(parse_steam_unsub_args(["RimDock.exe"]).is_none());
+    assert!(parse_steam_unsub_args(["RimDock.exe", "--other"]).is_none());
+
+    // 2. Valid --steam-unsub args parse and deduplicate preserving order.
+    let parsed = parse_steam_unsub_args([
+        "RimDock.exe",
+        "--steam-unsub",
+        r"C:\Fake\RimWorld",
+        "2009463077",
+        "818773962",
+        "2009463077",
+    ])
+    .expect("should detect helper flag")
+    .expect("should parse valid args");
+    assert_eq!(parsed.game_dir, Path::new(r"C:\Fake\RimWorld"));
+    assert_eq!(parsed.published_file_ids, vec![2009463077u64, 818773962u64]);
+
+    // 3. Invalid / missing arguments return clear errors.
+    assert!(parse_steam_unsub_args(["RimDock.exe", "--steam-unsub"])
+        .unwrap()
+        .is_err());
+    assert!(
+        parse_steam_unsub_args(["RimDock.exe", "--steam-unsub", r"C:\Fake\RimWorld"])
+            .unwrap()
+            .is_err()
+    );
+    assert!(parse_steam_unsub_args([
+        "RimDock.exe",
+        "--steam-unsub",
+        r"C:\Fake\RimWorld",
+        "not-a-number"
+    ])
+    .unwrap()
+    .is_err());
+
+    // 4. Missing steam_api64.dll fails safely with user-friendly message (NEVER calls real Steam).
+    let tmp = TempDir::new().unwrap();
+    let missing_dll_err = resolve_steam_api_dll(tmp.path()).unwrap_err();
+    assert!(
+        missing_dll_err.contains("steam_api64.dll")
+            || missing_dll_err.contains("libsteam_api"),
+        "Expected missing library name in error: {missing_dll_err}"
+    );
+
+    let failed_res = execute_steam_unsub(&SteamUnsubArgs {
+        game_dir: tmp.path().to_path_buf(),
+        published_file_ids: vec![123456789],
+    });
+    assert!(failed_res.unsubscribed.is_empty());
+    assert_eq!(failed_res.failed, vec!["123456789"]);
+    assert!(!failed_res.message.is_empty());
+
+    // 5. Worker stdout parser handles both pure JSON and noisy Steamworks stdout prefixes.
+    let noisy_stdout = "[S_API] SteamAPI_Init(): Loaded local steamclient64.dll\n{\"unsubscribed\":[\"2009463077\"],\"failed\":[],\"message\":\"Unsubscribed 1 Steam Workshop mod.\"}\n";
+    let parsed_out = parse_unsub_worker_output(noisy_stdout, "", true).unwrap();
+    assert_eq!(
+        parsed_out,
+        UnsubscribeResult {
+            unsubscribed: vec!["2009463077".to_string()],
+            failed: vec![],
+            message: "Unsubscribed 1 Steam Workshop mod.".to_string(),
+        }
+    );
 }
