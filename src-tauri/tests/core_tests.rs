@@ -1,0 +1,573 @@
+use rimdock_lib::config_io::{
+    delete_profile, export_modlist_string, import_modlist_string, list_backups, list_profiles,
+    read_mods_config, restore_backup, save_profile, write_mods_config_atomic,
+};
+use rimdock_lib::models::{
+    DiagnosticKind, ModDependency, ModInfo, ModSource, ModsConfigData, PathConfig, PathOverrides,
+    RuleDbSettings, RuleSource, UserModRule,
+};
+use rimdock_lib::paths::{detect_paths, parse_library_folders_vdf};
+use rimdock_lib::rules_db::{
+    databases_dir, load_all_rule_databases, parse_community_rules_json, parse_steam_db_json,
+    save_user_rules,
+};
+use rimdock_lib::scanner::{parse_about_xml, scan_all_mods};
+use rimdock_lib::sorter::{analyze_active_mods, sort_active_mods};
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+use std::time::Instant;
+use tempfile::TempDir;
+
+fn make_mod(
+    pkg: &str,
+    name: &str,
+    source: ModSource,
+    is_core: bool,
+    is_dlc: bool,
+) -> ModInfo {
+    ModInfo {
+        package_id: pkg.to_lowercase(),
+        raw_package_id: pkg.to_string(),
+        name: name.to_string(),
+        author: "Tester".to_string(),
+        mod_version: Some("1.0".to_string()),
+        description: String::new(),
+        url: None,
+        supported_versions: vec!["1.6".to_string(), "1.7".to_string()],
+        source,
+        folder_path: format!("/mods/{pkg}"),
+        published_file_id: None,
+        is_dlc,
+        is_core,
+        dependencies: Vec::new(),
+        load_after: Vec::new(),
+        force_load_after: Vec::new(),
+        load_before: Vec::new(),
+        force_load_before: Vec::new(),
+        incompatible_with: Vec::new(),
+        supported_for_game_version: true,
+        has_duplicate_install: false,
+    }
+}
+
+#[test]
+fn about_xml_parsing_version_keyed_and_malformed_resilience() {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+  <name>Orbital Colony Expanded</name>
+  <author>RimAuthor</author>
+  <packageId>RimAuthor.OrbitalColony</packageId>
+  <modVersion>2.4.1</modVersion>
+  <supportedVersions>
+    <li>1.5</li>
+    <li>1.6</li>
+  </supportedVersions>
+  <modDependenciesByVersion>
+    <v1.5>
+      <li>
+        <packageId>Old.Framework</packageId>
+        <displayName>Old Framework</displayName>
+      </li>
+    </v1.5>
+    <v1.6>
+      <li>
+        <packageId>Brrainz.Harmony</packageId>
+        <displayName>Harmony</displayName>
+        <steamWorkshopUrl>https://steamcommunity.com/sharedfiles/filedetails/?id=2009463077</steamWorkshopUrl>
+      </li>
+    </v1.6>
+  </modDependenciesByVersion>
+  <loadAfterByVersion>
+    <v1.6>
+      <li>Ludeon.RimWorld.Odyssey</li>
+      <li>UnlimitedHugs.HugsLib</li>
+    </v1.6>
+  </loadAfterByVersion>
+  <loadBeforeByVersion>
+    <v1.6>
+      <li>Author.FinalPatch</li>
+    </v1.6>
+  </loadBeforeByVersion>
+  <incompatibleWithByVersion>
+    <v1.6>
+      <li>Conflict.Mod</li>
+    </v1.6>
+  </incompatibleWithByVersion>
+</ModMetaData>"#;
+
+    // Exact 1.6 resolution.
+    let parsed_16 = parse_about_xml(
+        xml,
+        "12345",
+        "/workshop/12345",
+        ModSource::Workshop,
+        Some("12345".to_string()),
+        Some("1.6"),
+    )
+    .expect("should parse valid About.xml");
+
+    assert_eq!(parsed_16.package_id, "rimauthor.orbitalcolony");
+    assert_eq!(parsed_16.raw_package_id, "RimAuthor.OrbitalColony");
+    assert!(parsed_16.supported_for_game_version);
+    assert_eq!(parsed_16.dependencies.len(), 1);
+    assert_eq!(parsed_16.dependencies[0].package_id, "brrainz.harmony");
+    assert!(parsed_16.load_after.contains(&"ludeon.rimworld.odyssey".to_string()));
+    assert!(parsed_16.load_before.contains(&"author.finalpatch".to_string()));
+    assert!(parsed_16.incompatible_with.contains(&"conflict.mod".to_string()));
+
+    // Running on 1.7 should still fall back to v1.6 bucket while flagging version mismatch.
+    let parsed_17 = parse_about_xml(
+        xml,
+        "12345",
+        "/workshop/12345",
+        ModSource::Workshop,
+        Some("12345".to_string()),
+        Some("1.7"),
+    )
+    .expect("should parse on 1.7");
+    assert!(!parsed_17.supported_for_game_version);
+    assert_eq!(parsed_17.dependencies[0].package_id, "brrainz.harmony");
+
+    // Malformed XML with mismatched closing tag must recover without panicking.
+    let malformed = r#"<ModMetaData>
+      <name>Broken Tag Mod</name>
+      <packageId>Test.BrokenTag</packageId>
+      <description>Some unclosed <b>text</wrong>
+      <supportedVersions><li>1.6</li></supportedVersions>
+    </ModMetaData>"#;
+    let parsed_malformed = parse_about_xml(
+        malformed,
+        "BrokenTag",
+        "/mods/BrokenTag",
+        ModSource::Local,
+        None,
+        Some("1.6"),
+    )
+    .expect("should recover from malformed XML");
+    assert_eq!(parsed_malformed.package_id, "test.brokentag");
+    assert_eq!(parsed_malformed.name, "Broken Tag Mod");
+
+    // Non-mod Workshop item 1847679158 must be ignored by scanner.
+    let tmp = TempDir::new().unwrap();
+    let ws_dir = tmp.path().join("294100");
+    let rimpy_about = ws_dir.join("1847679158").join("About");
+    fs::create_dir_all(&rimpy_about).unwrap();
+    fs::write(
+        rimpy_about.join("About.xml"),
+        "<ModMetaData><name>RimPy Mod Manager Database</name><packageId>rupal.rimpymodmanagerdatabase</packageId></ModMetaData>",
+    )
+    .unwrap();
+    let real_about = ws_dir.join("999999").join("About");
+    fs::create_dir_all(&real_about).unwrap();
+    fs::write(
+        real_about.join("About.xml"),
+        "<ModMetaData><name>Real Mod</name><packageId>real.mod</packageId></ModMetaData>",
+    )
+    .unwrap();
+
+    let paths = PathConfig {
+        steam_root: None,
+        game_dir: None,
+        data_dir: None,
+        local_mods_dir: None,
+        workshop_dir: Some(ws_dir.to_string_lossy().to_string()),
+        config_dir: None,
+        mods_config_path: None,
+        rimpy_db_dir: Some(ws_dir.join("1847679158").to_string_lossy().to_string()),
+        game_version_full: Some("1.6.0".to_string()),
+        game_version_short: Some("1.6".to_string()),
+    };
+    let scanned = scan_all_mods(&paths);
+    assert_eq!(scanned.len(), 1);
+    assert_eq!(scanned[0].package_id, "real.mod");
+}
+
+#[test]
+fn layered_rule_db_merging_rimpy_community_and_user_rules() {
+    let tmp = TempDir::new().unwrap();
+    let data_dir = tmp.path().join("rimdock_data");
+    let rimpy_dir = tmp.path().join("1847679158");
+    fs::create_dir_all(rimpy_dir.join("db")).unwrap();
+    fs::create_dir_all(databases_dir(&data_dir)).unwrap();
+
+    // RimPy DB (db/communityRules.json + db/db.json).
+    fs::write(
+        rimpy_dir.join("db").join("communityRules.json"),
+        r#"{
+          "timestamp": 1700000000,
+          "rules": {
+            "mod.b": {
+              "loadAfter": {
+                "mod.a": { "name": ["Mod A"], "comment": "RimPy rule" }
+              }
+            }
+          }
+        }"#,
+    )
+    .unwrap();
+
+    fs::write(
+        rimpy_dir.join("db").join("db.json"),
+        r#"{
+          "version": 1,
+          "database": {
+            "111": { "packageId": "mod.a", "name": "Mod A", "url": "https://steamcommunity.com/sharedfiles/filedetails/?id=111" },
+            "222": { "packageId": "mod.b", "name": "Mod B", "dependencies": { "111": ["Mod A", "https://steamcommunity.com/sharedfiles/filedetails/?id=111"] } }
+          }
+        }"#,
+    )
+    .unwrap();
+
+    // Cached Open Community Rules (flat array/bool schema + wrapped).
+    fs::write(
+        databases_dir(&data_dir).join("communityRules.json"),
+        r#"{
+          "rules": {
+            "mod.c": {
+              "loadAfter": ["mod.b"],
+              "loadBottom": { "value": true }
+            }
+          }
+        }"#,
+    )
+    .unwrap();
+
+    // User rules pinning mod.d to Top.
+    let mut user_map = HashMap::new();
+    user_map.insert(
+        "mod.d".to_string(),
+        UserModRule {
+            load_after: vec![],
+            load_before: vec!["mod.a".to_string()],
+            load_top: true,
+            load_bottom: false,
+            incompatible_with: vec![],
+            comment: Some("Pin D before A".to_string()),
+        },
+    );
+    save_user_rules(&data_dir, &user_map).unwrap();
+
+    let paths = PathConfig {
+        steam_root: None,
+        game_dir: None,
+        data_dir: None,
+        local_mods_dir: None,
+        workshop_dir: None,
+        config_dir: None,
+        mods_config_path: None,
+        rimpy_db_dir: Some(rimpy_dir.to_string_lossy().to_string()),
+        game_version_full: Some("1.6.0".to_string()),
+        game_version_short: Some("1.6".to_string()),
+    };
+
+    let dbs = load_all_rule_databases(&paths, &data_dir);
+    assert!(dbs.status.rimpy_db_detected);
+    assert_eq!(dbs.status.rimpy_rules_count, 1);
+    assert_eq!(dbs.status.rimpy_steam_entries_count, 2);
+    assert_eq!(dbs.status.community_rules_count, 1);
+    assert_eq!(dbs.status.user_rules_count, 1);
+
+    // Verify helper parsers directly too.
+    assert!(parse_community_rules_json(r#"{"mod.x":{"loadBottom":true}}"#)["mod.x"].load_bottom);
+    let sdb = parse_steam_db_json(r#"{"database":{"10":{"packageid":"test.pkg","steamName":"Test"}}}"#);
+    assert_eq!(sdb.pkg_to_pfid.get("test.pkg").map(String::as_str), Some("10"));
+
+    // Sort mods with all sources enabled: expects mod.d -> mod.a -> mod.b -> mod.c.
+    let mods = vec![
+        make_mod("mod.a", "Mod A", ModSource::Workshop, false, false),
+        make_mod("mod.b", "Mod B", ModSource::Workshop, false, false),
+        make_mod("mod.c", "Mod C", ModSource::Workshop, false, false),
+        make_mod("mod.d", "Mod D", ModSource::Workshop, false, false),
+    ];
+    let active = vec![
+        "mod.c".to_string(),
+        "mod.b".to_string(),
+        "mod.a".to_string(),
+        "mod.d".to_string(),
+    ];
+    let res = sort_active_mods(&active, &mods, &dbs, &RuleDbSettings::default(), Some("1.6"));
+    assert_eq!(
+        res.sorted_active_mods,
+        vec!["mod.d", "mod.a", "mod.b", "mod.c"]
+    );
+    assert!(res.explanations["mod.b"]
+        .incoming_edges
+        .iter()
+        .any(|e| e.from == "mod.a" && e.source == RuleSource::RimPyDb));
+    assert_eq!(res.explanations["mod.c"].tier, 6);
+    assert_eq!(res.explanations["mod.d"].tier, 4);
+}
+
+#[test]
+fn tiered_topological_sort_diagnostics_and_cycle_breaking() {
+    let tmp = TempDir::new().unwrap();
+    let empty_paths = PathConfig {
+        steam_root: None,
+        game_dir: None,
+        data_dir: None,
+        local_mods_dir: None,
+        workshop_dir: None,
+        config_dir: None,
+        mods_config_path: None,
+        rimpy_db_dir: None,
+        game_version_full: Some("1.7.0".to_string()),
+        game_version_short: Some("1.7".to_string()),
+    };
+    let dbs = load_all_rule_databases(&empty_paths, tmp.path());
+
+    let mut harmony = make_mod("brrainz.harmony", "Harmony", ModSource::Workshop, false, false);
+    harmony.load_before.push("ludeon.rimworld".to_string());
+
+    let core = make_mod("ludeon.rimworld", "Core", ModSource::Official, true, false);
+    let royalty = make_mod("ludeon.rimworld.royalty", "Royalty", ModSource::Official, false, true);
+    let odyssey = make_mod("ludeon.rimworld.odyssey", "Odyssey", ModSource::Official, false, true);
+    let hugs = make_mod("unlimitedhugs.hugslib", "HugsLib", ModSource::Workshop, false, false);
+
+    let mut mod_a = make_mod("author.a", "Alpha", ModSource::Workshop, false, false);
+    mod_a.load_after.push("author.b".to_string());
+    mod_a.incompatible_with.push("author.conflict".to_string());
+    mod_a.dependencies.push(ModDependency {
+        package_id: "missing.dep".to_string(),
+        display_name: Some("Missing Dep".to_string()),
+        steam_workshop_url: None,
+        download_url: None,
+    });
+
+    let mut mod_b = make_mod("author.b", "Beta", ModSource::Workshop, false, false);
+    mod_b.load_after.push("author.a".to_string()); // Deliberate cycle with Alpha!
+
+    let conflict = make_mod("author.conflict", "Conflict Mod", ModSource::Workshop, false, false);
+
+    let mods = vec![harmony, core, royalty, odyssey, hugs, mod_a, mod_b, conflict];
+    let scrambled = vec![
+        "author.conflict".to_string(),
+        "ludeon.rimworld.odyssey".to_string(),
+        "author.a".to_string(),
+        "unlimitedhugs.hugslib".to_string(),
+        "ludeon.rimworld.royalty".to_string(),
+        "brrainz.harmony".to_string(),
+        "author.b".to_string(),
+        "ludeon.rimworld".to_string(),
+    ];
+
+    // Pre-sort analysis should flag load order violations.
+    let (_, pre_diags) = analyze_active_mods(
+        &scrambled,
+        &mods,
+        &dbs,
+        &RuleDbSettings::default(),
+        Some("1.7"),
+    );
+    assert!(pre_diags
+        .iter()
+        .any(|d| d.kind == DiagnosticKind::LoadOrderViolation));
+
+    let res = sort_active_mods(
+        &scrambled,
+        &mods,
+        &dbs,
+        &RuleDbSettings::default(),
+        Some("1.7"),
+    );
+
+    // Every mod preserved, zero infinite loops.
+    assert_eq!(res.sorted_active_mods.len(), scrambled.len());
+    assert_eq!(res.cycles_broken, 1);
+
+    let pos = |id: &str| res.sorted_active_mods.iter().position(|x| x == id).unwrap();
+    assert!(pos("brrainz.harmony") < pos("ludeon.rimworld"));
+    assert!(pos("ludeon.rimworld") < pos("ludeon.rimworld.royalty"));
+    assert!(pos("ludeon.rimworld.royalty") < pos("ludeon.rimworld.odyssey"));
+    assert!(pos("ludeon.rimworld.odyssey") < pos("unlimitedhugs.hugslib"));
+    assert!(pos("unlimitedhugs.hugslib") < pos("author.a"));
+
+    assert!(res
+        .diagnostics
+        .iter()
+        .any(|d| d.kind == DiagnosticKind::MissingDependency));
+    assert!(res
+        .diagnostics
+        .iter()
+        .any(|d| d.kind == DiagnosticKind::Incompatible));
+    assert!(res
+        .diagnostics
+        .iter()
+        .any(|d| d.kind == DiagnosticKind::Cycle));
+}
+
+#[test]
+fn atomic_mods_config_save_rolling_backup_and_restore_in_temp_dir() {
+    let tmp = TempDir::new().unwrap();
+    let cfg_path = tmp.path().join("Config").join("ModsConfig.xml");
+    let backups = tmp.path().join("backups");
+    let data_dir = tmp.path().join("app_data");
+
+    let initial = ModsConfigData {
+        version: "1.7.5028 rev893".to_string(),
+        active_mods: vec![
+            "brrainz.harmony".to_string(),
+            "ludeon.rimworld".to_string(),
+            "ludeon.rimworld.odyssey".to_string(),
+        ],
+        known_expansions: vec![
+            "ludeon.rimworld.royalty".to_string(),
+            "ludeon.rimworld.odyssey".to_string(),
+        ],
+    };
+
+    // First write (no prior file => no backup yet).
+    let b0 = write_mods_config_atomic(&cfg_path, &initial, &backups, 5).unwrap();
+    assert!(b0.is_none());
+    let read_back = read_mods_config(&cfg_path).unwrap();
+    assert_eq!(read_back.version, initial.version);
+    assert_eq!(read_back.active_mods, initial.active_mods);
+    assert_eq!(read_back.known_expansions, initial.known_expansions);
+
+    // Second write creates rolling backup of initial config.
+    let updated = ModsConfigData {
+        active_mods: vec![
+            "brrainz.harmony".to_string(),
+            "ludeon.rimworld".to_string(),
+        ],
+        ..initial.clone()
+    };
+    let b1 = write_mods_config_atomic(&cfg_path, &updated, &backups, 5)
+        .unwrap()
+        .expect("should create rolling backup");
+    assert_eq!(b1.active_mod_count, 3);
+    assert_eq!(list_backups(&backups).len(), 1);
+
+    // Restore backup recovers original 3 active mods.
+    let restored = restore_backup(&b1.file_name, &cfg_path, &backups, 5).unwrap();
+    assert_eq!(restored.active_mods.len(), 3);
+    let read_after_restore = read_mods_config(&cfg_path).unwrap();
+    assert_eq!(read_after_restore.active_mods, initial.active_mods);
+
+    // Export / import XML & JSON round-trip.
+    let xml = export_modlist_string(&initial, "xml").unwrap();
+    let json = export_modlist_string(&initial, "json").unwrap();
+    assert_eq!(import_modlist_string(&xml).unwrap(), initial.active_mods);
+    assert_eq!(import_modlist_string(&json).unwrap(), initial.active_mods);
+
+    // Profiles save / list / delete round-trip.
+    let prof = save_profile(&data_dir, "Odyssey Run", initial.active_mods.clone()).unwrap();
+    assert_eq!(prof.mod_count, 3);
+    assert_eq!(list_profiles(&data_dir).len(), 1);
+    delete_profile(&data_dir, "Odyssey Run").unwrap();
+    assert_eq!(list_profiles(&data_dir).len(), 0);
+
+    // Steam VDF parser sanity test.
+    let vdf = r#""libraryfolders" { "0" { "path" "H:\\Steam" } "1" { "path" "D:\\SteamLibrary" } }"#;
+    let parsed_libs = parse_library_folders_vdf(vdf);
+    assert_eq!(parsed_libs.len(), 2);
+}
+
+#[test]
+fn live_rimworld_readonly_benchmark() {
+    let game_dir = Path::new(r"H:\Steam\steamapps\common\RimWorld");
+    let workshop_dir = Path::new(r"H:\Steam\steamapps\workshop\content\294100");
+    if !game_dir.is_dir() || !workshop_dir.is_dir() {
+        eprintln!("Skipping live benchmark: local RimWorld installation not found.");
+        return;
+    }
+
+    let paths = detect_paths(&PathOverrides::default());
+    assert!(paths.game_dir.is_some(), "Auto-detect should find RimWorld game dir");
+    assert!(paths.workshop_dir.is_some(), "Auto-detect should find Workshop 294100 dir");
+
+    let scan_start = Instant::now();
+    let mods = scan_all_mods(&paths);
+    let scan_ms = scan_start.elapsed().as_millis();
+
+    // All 6 official packs must be present.
+    for official in [
+        "ludeon.rimworld",
+        "ludeon.rimworld.royalty",
+        "ludeon.rimworld.ideology",
+        "ludeon.rimworld.biotech",
+        "ludeon.rimworld.anomaly",
+        "ludeon.rimworld.odyssey",
+    ] {
+        assert!(
+            mods.iter().any(|m| m.package_id == official),
+            "Missing official pack {official}"
+        );
+    }
+    assert!(
+        !mods.iter().any(|m| m.package_id == "rupal.rimpymodmanagerdatabase"),
+        "RimPy DB item 1847679158 must never appear as an activatable mod"
+    );
+
+    // Strictly READ-ONLY load of live ModsConfig.xml (never modified!).
+    let live_cfg_path = paths
+        .mods_config_path
+        .as_deref()
+        .map(Path::new)
+        .filter(|p| p.is_file())
+        .expect("Live ModsConfig.xml should be readable");
+    let live_cfg = read_mods_config(live_cfg_path).expect("Read live ModsConfig.xml");
+
+    let tmp_data = TempDir::new().unwrap();
+    let dbs = load_all_rule_databases(&paths, tmp_data.path());
+
+    let sort_res = sort_active_mods(
+        &live_cfg.active_mods,
+        &mods,
+        &dbs,
+        &RuleDbSettings::default(),
+        paths.game_version_short.as_deref(),
+    );
+
+    // Verify deterministic, lossless sort and canonical official order.
+    let unique_input_count = {
+        let mut s = std::collections::HashSet::new();
+        for id in &live_cfg.active_mods {
+            s.insert(id.to_lowercase());
+        }
+        s.len()
+    };
+    assert_eq!(sort_res.sorted_active_mods.len(), unique_input_count);
+
+    let pos = |id: &str| sort_res.sorted_active_mods.iter().position(|x| x == id);
+    if let (Some(h), Some(c)) = (pos("brrainz.harmony"), pos("ludeon.rimworld")) {
+        assert!(h < c, "Harmony should load before Core");
+    }
+    let dlc_positions: Vec<usize> = [
+        "ludeon.rimworld",
+        "ludeon.rimworld.royalty",
+        "ludeon.rimworld.ideology",
+        "ludeon.rimworld.biotech",
+        "ludeon.rimworld.anomaly",
+        "ludeon.rimworld.odyssey",
+    ]
+    .iter()
+    .filter_map(|id| pos(id))
+    .collect();
+    for pair in dlc_positions.windows(2) {
+        assert!(pair[0] < pair[1], "Official expansions must remain in canonical order");
+    }
+
+    let err_count = sort_res
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == rimdock_lib::models::DiagnosticSeverity::Error)
+        .count();
+    let warn_count = sort_res
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == rimdock_lib::models::DiagnosticSeverity::Warning)
+        .count();
+
+    println!(
+        "LIVE_BENCHMARK | game_version={} | scanned_mods={} | scan_ms={} | active_mods={} | sort_ms={} | cycles_broken={} | errors={} | warnings={}",
+        paths.game_version_full.as_deref().unwrap_or("unknown"),
+        mods.len(),
+        scan_ms,
+        live_cfg.active_mods.len(),
+        sort_res.sort_duration_ms,
+        sort_res.cycles_broken,
+        err_count,
+        warn_count,
+    );
+}

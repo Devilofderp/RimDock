@@ -4,6 +4,7 @@ node_modules/
 # Build artifacts
 dist/
 src-tauri/target/
+src-tauri/gen/
 
 # Logs and OS junk
 *.log

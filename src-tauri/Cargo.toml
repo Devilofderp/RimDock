@@ -1,0 +1,42 @@
+[package]
+name = "rimdock"
+version = "0.1.0"
+description = "Fast, clean RimWorld mod manager"
+authors = ["Devilofderp"]
+license = "MIT"
+repository = "https://github.com/Devilofderp/RimDock"
+edition = "2021"
+
+[lib]
+name = "rimdock_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "RimDock"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+quick-xml = "0.37"
+rayon = "1.10"
+directories = "6"
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true
