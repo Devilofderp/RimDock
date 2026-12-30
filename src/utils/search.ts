@@ -18,13 +18,6 @@ function matchesPositiveTerm(term: string, mod?: ModInfo, fallbackId?: string): 
   return hay.includes(term);
 }
 
-/**
- * Matches a mod against a RimPy-compatible search query.
- * Supports:
- * - Multi-token AND matching across name, packageId, author, Workshop ID, and folder
- * - Version tokens like `1.7` or `1.6`
- * - RimPy negation syntax like `-1.7`, `-1.6`, or `-vanilla`
- */
 export function matchModSearch(query: string, mod?: ModInfo, fallbackId?: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;

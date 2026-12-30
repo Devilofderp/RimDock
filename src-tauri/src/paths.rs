@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 pub const RIMWORLD_APP_ID: &str = "294100";
 pub const RIMPY_DB_WORKSHOP_ID: &str = "1847679158";
 
-/// Detect RimWorld installation, Steam Workshop directory, ModsConfig.xml, and optional RimPy DB.
 pub fn detect_paths(overrides: &PathOverrides) -> PathConfig {
     let steam_root = find_steam_root();
     let library_folders = collect_steam_libraries(steam_root.as_deref());
@@ -109,7 +108,6 @@ fn path_to_string(p: PathBuf) -> String {
     p.to_string_lossy().to_string()
 }
 
-/// Detect the RimWorld executable inside a game folder (supports RimWorld 1.7 RimWorld.exe and legacy RimWorldWin64.exe).
 pub fn find_rimworld_executable(game_dir: &Path) -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     let candidates = ["RimWorld.exe", "RimWorldWin64.exe", "RimWorldWin.exe"];
@@ -127,7 +125,6 @@ pub fn find_rimworld_executable(game_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Detect RimWorld's Player.log (RimWorld 1.7 writes Logs/Player.log; legacy Unity writes Player.log).
 pub fn find_player_log_in_user_dir(user_data_dir: &Path) -> Option<PathBuf> {
     let waylith = user_data_dir.join("Logs").join("Player.log");
     if waylith.is_file() {
@@ -244,7 +241,6 @@ fn find_steam_root() -> Option<PathBuf> {
     None
 }
 
-/// Parses Steam's libraryfolders.vdf and combines with drive fallbacks.
 pub fn parse_library_folders_vdf(content: &str) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     let tokens = extract_quoted_tokens(content);
@@ -339,7 +335,6 @@ fn find_rimworld_game_dir(libraries: &[PathBuf]) -> Option<PathBuf> {
 
 fn find_workshop_dir(libraries: &[PathBuf], game_dir: Option<&Path>) -> Option<PathBuf> {
     if let Some(gd) = game_dir {
-        // Check steamapps sibling of common/RimWorld first.
         if let Some(steamapps) = gd.parent().and_then(|p| p.parent()) {
             let candidate = steamapps
                 .join("workshop")
@@ -402,7 +397,6 @@ fn find_default_mods_config_path() -> Option<PathBuf> {
     None
 }
 
-/// Returns RimDock's persistent app data directory (settings, cached rule DBs, profiles, backups).
 pub fn rimdock_data_dir() -> PathBuf {
     if let Some(proj_dirs) = directories::ProjectDirs::from("com", "RimDock", "RimDock") {
         let dir = proj_dirs.data_dir().to_path_buf();

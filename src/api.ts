@@ -141,8 +141,7 @@ const tauriApi = {
     invoke<UnsubscribeResult>("unsubscribe_workshop_items", { publishedFileIds }),
 };
 
-// Proxy lets browser-based visual verification inject realistic mock data cleanly
-// while Tauri desktop runtime always invokes native Rust IPC directly.
+// Allows browser preview harness to mock IPC while Tauri calls Rust directly.
 export const api: typeof tauriApi = new Proxy(tauriApi, {
   get(target, prop, receiver) {
     if (typeof window !== "undefined" && window.__RIMDOCK_MOCK_API__) {

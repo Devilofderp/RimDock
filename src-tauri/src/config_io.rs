@@ -38,7 +38,6 @@ pub fn save_settings(data_dir: &Path, settings: &AppSettings) -> Result<(), Stri
     atomic_write_bytes(&p, json.as_bytes())
 }
 
-/// Read RimWorld's ModsConfig.xml, preserving version, activeMods, and knownExpansions.
 pub fn read_mods_config(path: &Path) -> Result<ModsConfigData, String> {
     let bytes = fs::read(path).map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
     let slice = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
@@ -123,7 +122,6 @@ pub fn parse_mods_config_xml(xml: &str) -> Result<ModsConfigData, String> {
     })
 }
 
-/// Serialize ModsConfigData back into RimWorld's exact XML format.
 pub fn serialize_mods_config_xml(config: &ModsConfigData) -> String {
     let mut out = String::with_capacity(256 + config.active_mods.len() * 36);
     out.push_str("<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n");
@@ -157,7 +155,6 @@ fn escape_xml(s: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-/// Atomically writes ModsConfig.xml after saving a rolling backup of the existing file.
 pub fn write_mods_config_atomic(
     target_path: &Path,
     config: &ModsConfigData,
@@ -241,7 +238,6 @@ fn atomic_write_bytes(target: &Path, bytes: &[u8]) -> Result<(), String> {
                     let _ = fs::remove_file(&prev_path);
                 }
                 Err(e) => {
-                    // Roll back immediately on failure.
                     let _ = fs::rename(&prev_path, target);
                     let _ = fs::remove_file(&tmp_path);
                     return Err(format!("Atomic swap failed and rolled back: {e}"));
@@ -326,7 +322,6 @@ pub fn restore_backup(
     backup_root: &Path,
     max_backups: usize,
 ) -> Result<ModsConfigData, String> {
-    // Reject path traversal.
     if file_name.contains('/') || file_name.contains('\\') || file_name.contains("..") {
         return Err("Invalid backup filename".to_string());
     }
@@ -429,7 +424,6 @@ struct ExportedJsonModlist {
     known_expansions: Vec<String>,
 }
 
-/// Serialize active modlist as RimWorld `.rml` (`<savedModList>`) XML format.
 pub fn serialize_rml_modlist(config: &ModsConfigData, mod_names: &[String]) -> String {
     let mut out = String::with_capacity(512 + config.active_mods.len() * 64);
     out.push_str("<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n");
@@ -464,7 +458,6 @@ pub fn serialize_rml_modlist(config: &ModsConfigData, mod_names: &[String]) -> S
     out
 }
 
-/// Export active modlist as RimPy-compatible XML, RimWorld `.rml`, or JSON string.
 pub fn export_modlist_string(config: &ModsConfigData, format: &str) -> Result<String, String> {
     export_modlist_string_with_names(config, &[], format)
 }
@@ -491,7 +484,6 @@ pub fn export_modlist_string_with_names(
     }
 }
 
-/// Export active modlist directly to a chosen file path atomically.
 pub fn export_modlist_to_file(
     target_path: &Path,
     config: &ModsConfigData,
@@ -513,7 +505,6 @@ pub fn export_modlist_to_file(
 
 const MAX_MODLIST_IMPORT_BYTES: u64 = 16 * 1024 * 1024;
 
-/// Read and parse a modlist file (.xml, .rml, .json, .txt) from disk.
 pub fn import_modlist_from_file(path: &Path) -> Result<Vec<String>, String> {
     if !path.is_file() {
         return Err(format!("File not found: {}", path.display()));
@@ -534,7 +525,6 @@ pub fn import_modlist_from_file(path: &Path) -> Result<Vec<String>, String> {
     import_modlist_string(&content)
 }
 
-/// Import active modlist from RimPy XML (`<ModsConfigData>` or `<savedModList>`) or JSON.
 pub fn import_modlist_string(content: &str) -> Result<Vec<String>, String> {
     let trimmed = content.trim();
     if trimmed.is_empty() {
@@ -572,14 +562,12 @@ pub fn import_modlist_string(content: &str) -> Result<Vec<String>, String> {
         return Err("JSON modlist did not contain an activeMods array".to_string());
     }
 
-    // Try standard ModsConfig.xml first.
     if let Ok(parsed) = parse_mods_config_xml(trimmed) {
         if !parsed.active_mods.is_empty() {
             return Ok(parsed.active_mods);
         }
     }
 
-    // Fallback: RimPy exported XML (`<ModsList><mods><li>...</li></mods></ModsList>` or `<ids><li>...</li></ids>`).
     let mut reader = Reader::from_str(trimmed);
     reader.config_mut().trim_text(true);
     reader.config_mut().check_end_names = false;

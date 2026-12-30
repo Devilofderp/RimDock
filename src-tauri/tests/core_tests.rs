@@ -108,7 +108,6 @@ fn about_xml_parsing_version_keyed_and_malformed_resilience() {
   </incompatibleWithByVersion>
 </ModMetaData>"#;
 
-    // Exact 1.6 resolution.
     let parsed_16 = parse_about_xml(
         xml,
         "12345",
@@ -128,7 +127,6 @@ fn about_xml_parsing_version_keyed_and_malformed_resilience() {
     assert!(parsed_16.load_before.contains(&"author.finalpatch".to_string()));
     assert!(parsed_16.incompatible_with.contains(&"conflict.mod".to_string()));
 
-    // Running on 1.7 should still fall back to v1.6 bucket while flagging version mismatch.
     let parsed_17 = parse_about_xml(
         xml,
         "12345",
@@ -141,7 +139,6 @@ fn about_xml_parsing_version_keyed_and_malformed_resilience() {
     assert!(!parsed_17.supported_for_game_version);
     assert_eq!(parsed_17.dependencies[0].package_id, "brrainz.harmony");
 
-    // Malformed XML with mismatched closing tag must recover without panicking.
     let malformed = r#"<ModMetaData>
       <name>Broken Tag Mod</name>
       <packageId>Test.BrokenTag</packageId>
@@ -160,7 +157,6 @@ fn about_xml_parsing_version_keyed_and_malformed_resilience() {
     assert_eq!(parsed_malformed.package_id, "test.brokentag");
     assert_eq!(parsed_malformed.name, "Broken Tag Mod");
 
-    // Non-mod Workshop item 1847679158 must be ignored by scanner.
     let tmp = TempDir::new().unwrap();
     let ws_dir = tmp.path().join("294100");
     let rimpy_about = ws_dir.join("1847679158").join("About");
@@ -206,7 +202,6 @@ fn layered_rule_db_merging_rimpy_community_and_user_rules() {
     fs::create_dir_all(rimpy_dir.join("db")).unwrap();
     fs::create_dir_all(databases_dir(&data_dir)).unwrap();
 
-    // RimPy DB (db/communityRules.json + db/db.json).
     fs::write(
         rimpy_dir.join("db").join("communityRules.json"),
         r#"{
@@ -234,7 +229,6 @@ fn layered_rule_db_merging_rimpy_community_and_user_rules() {
     )
     .unwrap();
 
-    // Cached Open Community Rules (flat array/bool schema + wrapped).
     fs::write(
         databases_dir(&data_dir).join("communityRules.json"),
         r#"{
@@ -248,7 +242,6 @@ fn layered_rule_db_merging_rimpy_community_and_user_rules() {
     )
     .unwrap();
 
-    // User rules pinning mod.d to Top.
     let mut user_map = HashMap::new();
     user_map.insert(
         "mod.d".to_string(),
@@ -286,12 +279,10 @@ fn layered_rule_db_merging_rimpy_community_and_user_rules() {
     assert_eq!(dbs.status.community_rules_count, 1);
     assert_eq!(dbs.status.user_rules_count, 1);
 
-    // Verify helper parsers directly too.
     assert!(parse_community_rules_json(r#"{"mod.x":{"loadBottom":true}}"#)["mod.x"].load_bottom);
     let sdb = parse_steam_db_json(r#"{"database":{"10":{"packageid":"test.pkg","steamName":"Test"}}}"#);
     assert_eq!(sdb.pkg_to_pfid.get("test.pkg").map(String::as_str), Some("10"));
 
-    // Sort mods with all sources enabled: expects mod.d -> mod.a -> mod.b -> mod.c.
     let mods = vec![
         make_mod("mod.a", "Mod A", ModSource::Workshop, false, false),
         make_mod("mod.b", "Mod B", ModSource::Workshop, false, false),
@@ -356,7 +347,7 @@ fn tiered_topological_sort_diagnostics_and_cycle_breaking() {
     });
 
     let mut mod_b = make_mod("author.b", "Beta", ModSource::Workshop, false, false);
-    mod_b.load_after.push("author.a".to_string()); // Deliberate cycle with Alpha!
+    mod_b.load_after.push("author.a".to_string());
 
     let conflict = make_mod("author.conflict", "Conflict Mod", ModSource::Workshop, false, false);
 
@@ -372,7 +363,6 @@ fn tiered_topological_sort_diagnostics_and_cycle_breaking() {
         "ludeon.rimworld".to_string(),
     ];
 
-    // Pre-sort analysis should flag load order violations.
     let (_, pre_diags) = analyze_active_mods(
         &scrambled,
         &mods,
@@ -392,7 +382,6 @@ fn tiered_topological_sort_diagnostics_and_cycle_breaking() {
         Some("1.7"),
     );
 
-    // Every mod preserved, zero infinite loops.
     assert_eq!(res.sorted_active_mods.len(), scrambled.len());
     assert_eq!(res.cycles_broken, 1);
 
@@ -437,7 +426,6 @@ fn atomic_mods_config_save_rolling_backup_and_restore_in_temp_dir() {
         ],
     };
 
-    // First write (no prior file => no backup yet).
     let b0 = write_mods_config_atomic(&cfg_path, &initial, &backups, 5).unwrap();
     assert!(b0.is_none());
     let read_back = read_mods_config(&cfg_path).unwrap();
@@ -445,7 +433,6 @@ fn atomic_mods_config_save_rolling_backup_and_restore_in_temp_dir() {
     assert_eq!(read_back.active_mods, initial.active_mods);
     assert_eq!(read_back.known_expansions, initial.known_expansions);
 
-    // Second write creates rolling backup of initial config.
     let updated = ModsConfigData {
         active_mods: vec![
             "brrainz.harmony".to_string(),
@@ -459,26 +446,22 @@ fn atomic_mods_config_save_rolling_backup_and_restore_in_temp_dir() {
     assert_eq!(b1.active_mod_count, 3);
     assert_eq!(list_backups(&backups).len(), 1);
 
-    // Restore backup recovers original 3 active mods.
     let restored = restore_backup(&b1.file_name, &cfg_path, &backups, 5).unwrap();
     assert_eq!(restored.active_mods.len(), 3);
     let read_after_restore = read_mods_config(&cfg_path).unwrap();
     assert_eq!(read_after_restore.active_mods, initial.active_mods);
 
-    // Export / import XML & JSON round-trip.
     let xml = export_modlist_string(&initial, "xml").unwrap();
     let json = export_modlist_string(&initial, "json").unwrap();
     assert_eq!(import_modlist_string(&xml).unwrap(), initial.active_mods);
     assert_eq!(import_modlist_string(&json).unwrap(), initial.active_mods);
 
-    // Profiles save / list / delete round-trip.
     let prof = save_profile(&data_dir, "Odyssey Run", initial.active_mods.clone()).unwrap();
     assert_eq!(prof.mod_count, 3);
     assert_eq!(list_profiles(&data_dir).len(), 1);
     delete_profile(&data_dir, "Odyssey Run").unwrap();
     assert_eq!(list_profiles(&data_dir).len(), 0);
 
-    // Steam VDF parser sanity test.
     let vdf = r#""libraryfolders" { "0" { "path" "H:\\Steam" } "1" { "path" "D:\\SteamLibrary" } }"#;
     let parsed_libs = parse_library_folders_vdf(vdf);
     assert_eq!(parsed_libs.len(), 2);
@@ -501,7 +484,6 @@ fn live_rimworld_readonly_benchmark() {
     let mods = scan_all_mods(&paths);
     let scan_ms = scan_start.elapsed().as_millis();
 
-    // All 6 official packs must be present.
     for official in [
         "ludeon.rimworld",
         "ludeon.rimworld.royalty",
@@ -520,7 +502,7 @@ fn live_rimworld_readonly_benchmark() {
         "RimPy DB item 1847679158 must never appear as an activatable mod"
     );
 
-    // Strictly READ-ONLY load of live ModsConfig.xml (never modified!).
+    // Read-only: never overwrite the user's live ModsConfig.xml.
     let live_cfg_path = paths
         .mods_config_path
         .as_deref()
@@ -540,7 +522,6 @@ fn live_rimworld_readonly_benchmark() {
         paths.game_version_short.as_deref(),
     );
 
-    // Verify deterministic, lossless sort and canonical official order.
     let unique_input_count = {
         let mut s = std::collections::HashSet::new();
         for id in &live_cfg.active_mods {
@@ -597,7 +578,6 @@ fn live_rimworld_readonly_benchmark() {
 fn rimworld_17_exe_and_player_log_detection() {
     let tmp = TempDir::new().unwrap();
 
-    // 1. RimWorld 1.7 executable (RimWorld.exe) should take precedence when present.
     let dir_17 = tmp.path().join("rw17");
     fs::create_dir_all(&dir_17).unwrap();
     #[cfg(target_os = "windows")]
@@ -606,7 +586,6 @@ fn rimworld_17_exe_and_player_log_detection() {
         let found = find_rimworld_executable(&dir_17).expect("should detect RimWorld.exe");
         assert_eq!(found.file_name().unwrap(), "RimWorld.exe");
 
-        // Legacy 1.6 executable (RimWorldWin64.exe) fallback.
         let dir_16 = tmp.path().join("rw16");
         fs::create_dir_all(&dir_16).unwrap();
         fs::write(dir_16.join("RimWorldWin64.exe"), b"MZ").unwrap();
@@ -614,7 +593,6 @@ fn rimworld_17_exe_and_player_log_detection() {
         assert_eq!(found_16.file_name().unwrap(), "RimWorldWin64.exe");
     }
 
-    // 2. RimWorld 1.7 Logs/Player.log vs legacy Player.log detection.
     let user_legacy = tmp.path().join("user_legacy");
     fs::create_dir_all(&user_legacy).unwrap();
     fs::write(user_legacy.join("Player.log"), b"legacy").unwrap();
@@ -635,7 +613,7 @@ fn save_rws_header_streaming_and_diff_calculation() {
     let saves_dir = tmp.path().join("Saves");
     fs::create_dir_all(&saves_dir).unwrap();
 
-    // Simulate a large .rws save where <game> contains massive/malformed body that must never be parsed.
+    // Intentionally malformed <game> body to verify streaming stops at </meta>.
     let save_content = r#"<?xml version="1.0" encoding="utf-8"?>
 <savegame>
   <meta>
@@ -684,7 +662,7 @@ fn save_rws_header_streaming_and_diff_calculation() {
     assert_eq!(res.added, vec!["author.savedonly", "author.missingmod"]);
     assert_eq!(res.removed, vec!["author.activeonly"]);
     assert_eq!(res.missing_locally, vec!["author.missingmod"]);
-    assert_eq!(res.reordered_count, 2); // harmony and core swapped order
+    assert_eq!(res.reordered_count, 2);
 }
 
 #[test]
@@ -745,7 +723,6 @@ fn mod_preview_base64_and_size_safety() {
     let tmp = TempDir::new().unwrap();
     let mod_dir = tmp.path().join("my_mod");
     fs::create_dir_all(mod_dir.join("About")).unwrap();
-    // Minimal PNG header bytes.
     let png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
     fs::write(mod_dir.join("About").join("Preview.png"), png_bytes).unwrap();
 
@@ -781,7 +758,6 @@ fn modlist_file_export_and_import_roundtrip_xml_rml_json() {
         assert_eq!(reimported, cfg.active_mods, "roundtrip failed for {ext}");
     }
 
-    // Verify UTF-8 BOM handling on imported files.
     let bom_path = tmp.path().join("bom.rml");
     let rml_body = export_modlist_to_file(&tmp.path().join("tmp.rml"), &cfg, &names, "rml").unwrap();
     let mut with_bom = vec![0xEF, 0xBB, 0xBF];
@@ -802,7 +778,6 @@ fn arbitrary_save_and_log_paths_and_config_dir_override() {
     fs::create_dir_all(&logs_dir).unwrap();
     fs::write(logs_dir.join("Player.log"), "Version: 1.7.5028.893\n").unwrap();
 
-    // Test PathOverrides.config_dir drives mods_config_path, saves_dir, and player_log_path.
     let overrides = PathOverrides {
         config_dir: Some(config_dir.to_string_lossy().to_string()),
         ..Default::default()
@@ -827,7 +802,6 @@ fn arbitrary_save_and_log_paths_and_config_dir_override() {
         .unwrap()
         .ends_with("Player.log"));
 
-    // Arbitrary .rws save file outside standard Saves directory.
     let external_save = tmp.path().join("shared-colony.rws");
     fs::write(
         &external_save,
@@ -843,7 +817,6 @@ fn arbitrary_save_and_log_paths_and_config_dir_override() {
     assert_eq!(save_res.file_name, "shared-colony.rws");
     assert_eq!(save_res.added, vec!["author.moda"]);
 
-    // Arbitrary Player-prev.log file outside standard Logs directory.
     let prev_log = tmp.path().join("Player-prev.log");
     fs::write(
         &prev_log,
@@ -914,7 +887,6 @@ fn settings_persist_mod_colors_and_hide_version_warnings_with_legacy_fallback() 
     let tmp = TempDir::new().unwrap();
     let data_dir = tmp.path();
 
-    // Legacy v0.3.0 settings JSON without modColors or hideVersionWarnings must load cleanly with defaults.
     let legacy_json = r#"{
       "advancedMode": true,
       "pathOverrides": {},
@@ -937,7 +909,6 @@ fn settings_persist_mod_colors_and_hide_version_warnings_with_legacy_fallback() 
     assert!(loaded_legacy.mod_colors.is_empty());
     assert!(!loaded_legacy.hide_version_warnings);
 
-    // Save v0.4.0 settings with custom mod colors and hideVersionWarnings enabled.
     let mut updated = AppSettings::default();
     updated.advanced_mode = true;
     updated.hide_version_warnings = true;
@@ -963,11 +934,9 @@ fn settings_persist_mod_colors_and_hide_version_warnings_with_legacy_fallback() 
 
 #[test]
 fn steam_unsub_arg_parsing_json_output_and_missing_dll_handling() {
-    // 1. Normal GUI args return None.
     assert!(parse_steam_unsub_args(["RimDock.exe"]).is_none());
     assert!(parse_steam_unsub_args(["RimDock.exe", "--other"]).is_none());
 
-    // 2. Valid --steam-unsub args parse and deduplicate preserving order.
     let parsed = parse_steam_unsub_args([
         "RimDock.exe",
         "--steam-unsub",
@@ -981,7 +950,6 @@ fn steam_unsub_arg_parsing_json_output_and_missing_dll_handling() {
     assert_eq!(parsed.game_dir, Path::new(r"C:\Fake\RimWorld"));
     assert_eq!(parsed.published_file_ids, vec![2009463077u64, 818773962u64]);
 
-    // 3. Invalid / missing arguments return clear errors.
     assert!(parse_steam_unsub_args(["RimDock.exe", "--steam-unsub"])
         .unwrap()
         .is_err());
@@ -999,7 +967,6 @@ fn steam_unsub_arg_parsing_json_output_and_missing_dll_handling() {
     .unwrap()
     .is_err());
 
-    // 4. Missing steam_api64.dll fails safely with user-friendly message (NEVER calls real Steam).
     let tmp = TempDir::new().unwrap();
     let missing_dll_err = resolve_steam_api_dll(tmp.path()).unwrap_err();
     assert!(
@@ -1016,7 +983,6 @@ fn steam_unsub_arg_parsing_json_output_and_missing_dll_handling() {
     assert_eq!(failed_res.failed, vec!["123456789"]);
     assert!(!failed_res.message.is_empty());
 
-    // 5. Worker stdout parser handles both pure JSON and noisy Steamworks stdout prefixes.
     let noisy_stdout = "[S_API] SteamAPI_Init(): Loaded local steamclient64.dll\n{\"unsubscribed\":[\"2009463077\"],\"failed\":[],\"message\":\"Unsubscribed 1 Steam Workshop mod.\"}\n";
     let parsed_out = parse_unsub_worker_output(noisy_stdout, "", true).unwrap();
     assert_eq!(

@@ -59,7 +59,6 @@ body,
   -webkit-font-smoothing: antialiased;
 }
 
-/* Native flat scrollbars */
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
@@ -86,9 +85,6 @@ body,
   background: var(--bg-window);
 }
 
-/* =========================================================
-   Top Header Bar (34px compact native workbench bar)
-   ========================================================= */
 .top-bar {
   height: 34px;
   display: flex;
@@ -136,9 +132,6 @@ body,
   flex-shrink: 0;
 }
 
-/* =========================================================
-   Buttons & Native Controls
-   ========================================================= */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -252,7 +245,6 @@ body,
   color: var(--text-primary);
 }
 
-/* Top Bar Presets Dropdown & Compact Toggle */
 .presets-dropdown-wrap {
   position: relative;
   display: inline-flex;
@@ -345,7 +337,6 @@ body,
   height: 12px;
 }
 
-/* Segmented Mode Switch (Native Flat Control) */
 .mode-switch {
   display: inline-flex;
   border: 1px solid var(--border-control);
@@ -381,7 +372,6 @@ body,
   font-weight: 600;
 }
 
-/* Diagnostics compact inline status button in header */
 .diag-btn {
   display: inline-flex;
   align-items: center;
@@ -423,9 +413,6 @@ body,
   color: var(--text-primary);
 }
 
-/* =========================================================
-   Main Workspaces: Persistent 320px Left Preview in BOTH Modes
-   ========================================================= */
 .workspace-simple {
   flex: 1;
   min-height: 0;
@@ -444,9 +431,6 @@ body,
   padding: 6px;
 }
 
-/* =========================================================
-   Compact Docked RimPy Paths Bar (Advanced Mode)
-   ========================================================= */
 .paths-bar {
   background: var(--bg-pane);
   border-bottom: 1px solid var(--border-pane);
@@ -521,9 +505,6 @@ body,
   min-width: 0;
 }
 
-/* =========================================================
-   Pane Container
-   ========================================================= */
 .pane {
   display: flex;
   flex-direction: column;
@@ -579,7 +560,6 @@ body,
   flex-shrink: 0;
 }
 
-/* Inputs & Dropdowns */
 .search-wrap {
   position: relative;
   flex: 1;
@@ -684,9 +664,6 @@ body,
   border-color: var(--accent);
 }
 
-/* =========================================================
-   Virtualized Dense Mod List (26px rows, zero pill soup)
-   ========================================================= */
 .mod-list-well {
   flex: 1;
   min-height: 0;
@@ -716,7 +693,6 @@ body,
   background: var(--bg-row-alt);
 }
 
-/* Official Core / DLC distinguished matte steel-gold tint (when no custom color) */
 .mod-row.is-official-row {
   background: #1e211c;
   border-left-color: #8f8255;
@@ -726,7 +702,6 @@ body,
   background: #22251f;
 }
 
-/* Version mismatch / warning matte amber tint */
 .mod-row.sev-warning {
   background: #272015;
   border-left-color: var(--warn);
@@ -736,7 +711,6 @@ body,
   background: #2b2417;
 }
 
-/* Custom user per-mod matte color (overrides official/warning tint, preserves error indicators) */
 .mod-row.has-custom-color {
   background: var(--row-custom-bg);
   border-left-color: var(--row-custom-bar);
@@ -746,7 +720,6 @@ body,
   background: var(--row-custom-bg-alt);
 }
 
-/* Real errors matte crimson tint */
 .mod-row.sev-error {
   background: #2b181a;
   border-left-color: var(--error);
@@ -756,7 +729,7 @@ body,
   background: #301b1e;
 }
 
-/* Keep custom user bar/tint when user explicitly colored an errored mod, while ERR badge + red text remain unmistakable */
+/* Explicit user color wins over error row tint; ERR badge and red text stay visible. */
 .mod-row.has-custom-color.sev-error {
   background: var(--row-custom-bg);
   border-left-color: var(--row-custom-bar);
@@ -932,9 +905,6 @@ body,
   font-size: 12px;
 }
 
-/* =========================================================
-   Simple Mode Concise Issue Banners (Inside Left Preview Panel)
-   ========================================================= */
 .simple-issue-list {
   display: flex;
   flex-direction: column;
@@ -997,9 +967,6 @@ body,
   padding-left: 19px;
 }
 
-/* =========================================================
-   Persistent Left Column: Mod Details & Preview Panel
-   ========================================================= */
 .preview-box {
   width: 100%;
   aspect-ratio: 16 / 9;
@@ -1082,7 +1049,6 @@ body,
   color: var(--text-primary);
 }
 
-/* Native Desktop Tab Strip (zero pills) */
 .tab-strip {
   display: flex;
   align-items: stretch;
@@ -1200,7 +1166,6 @@ body,
   text-decoration: underline;
 }
 
-/* Flat rectangular source tags (no 99px pills) */
 .src-tag {
   font-family: var(--font-mono);
   font-size: 10px;
@@ -1270,9 +1235,6 @@ body,
   border-left-color: var(--accent);
 }
 
-/* =========================================================
-   Advanced Mode Far-Right RimPy Vertical Action Rail
-   ========================================================= */
 .action-rail {
   display: flex;
   flex-direction: column;
@@ -1405,9 +1367,6 @@ body,
   color: #82b5e6;
 }
 
-/* =========================================================
-   Native 24px Bottom Status Bar
-   ========================================================= */
 .status-bar {
   height: 24px;
   display: flex;
@@ -1454,9 +1413,6 @@ body,
   font-size: 11px;
 }
 
-/* =========================================================
-   Native Context Menu
-   ========================================================= */
 .context-menu {
   position: fixed;
   z-index: 60;
@@ -1595,9 +1551,6 @@ body,
   pointer-events: none;
 }
 
-/* =========================================================
-   Modals & Drawers (Flat Native Desktop Dialogs)
-   ========================================================= */
 .overlay-backdrop {
   position: fixed;
   inset: 0;
@@ -1763,7 +1716,6 @@ body,
   cursor: pointer;
 }
 
-/* Split layout inside Saves / Player.log modals */
 .modal-split {
   display: grid;
   grid-template-columns: 260px 1fr;
@@ -1795,7 +1747,6 @@ body,
   font-size: 11.5px;
 }
 
-/* Subtle Desktop Toast */
 .toast-stack {
   position: fixed;
   left: 50%;

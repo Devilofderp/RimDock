@@ -13,7 +13,7 @@ import type {
 export interface ColumnModItem {
   packageId: string;
   modInfo?: ModInfo;
-  activeIndex?: number; // 0-based index inside the full Active list
+  activeIndex?: number;
   issueSeverity: DiagnosticSeverity | null;
   issueSummary?: string;
 }

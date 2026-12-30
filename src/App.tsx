@@ -138,11 +138,9 @@ export default function App() {
     nonce: number;
   } | null>(null);
 
-  // Preview image cache (packageId -> data URL | null)
   const previewCacheRef = useRef<Map<string, string | null>>(new Map());
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
-  // Modals
   const [rulesModalTab, setRulesModalTab] = useState<"rules" | "paths" | null>(null);
   const [profilesModalTab, setProfilesModalTab] = useState<"profiles" | "export" | "import" | null>(
     null
@@ -235,7 +233,6 @@ export default function App() {
     return enabled.length > 0 ? enabled.join(" · ") : "None";
   }, [settings.ruleDb, ruleDbStatus]);
 
-  // Fetch About/Preview.png whenever inspectedId changes
   useEffect(() => {
     if (!inspectedId || !modsById.has(inspectedId)) {
       setPreviewUrl(null);
@@ -267,9 +264,7 @@ export default function App() {
   const refreshPresets = useCallback(async () => {
     try {
       setPresets(await api.listProfiles());
-    } catch {
-      // Non-fatal preset list refresh failure.
-    }
+    } catch {}
   }, []);
 
   const runScan = useCallback(
@@ -299,7 +294,6 @@ export default function App() {
         setDiagnostics(res.diagnostics);
         setScanDurationMs(res.scanDurationMs);
 
-        // Preselect the first active mod if nothing is selected yet so the details pane feels alive immediately.
         setInspectedId((prev) => {
           if (prev && res.mods.some((m) => m.packageId === prev)) return prev;
           return res.activeMods[0] ?? res.mods[0]?.packageId ?? null;
@@ -321,7 +315,6 @@ export default function App() {
     runScan(false);
   }, [runScan]);
 
-  // Close context menu / popovers / modals on Escape or outside click
   useEffect(() => {
     const close = () => {
       setContextMenu(null);
@@ -392,7 +385,6 @@ export default function App() {
     }
   }, [activeMods, notify]);
 
-  // Ctrl+S save shortcut
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
@@ -460,9 +452,7 @@ export default function App() {
     setSettings(next);
     try {
       await api.saveAppSettings(next);
-    } catch {
-      // Non-fatal preference save failure.
-    }
+    } catch {}
   };
 
   const handleToggleHideVersionWarnings = async (hideVersionWarnings: boolean) => {
@@ -470,9 +460,7 @@ export default function App() {
     setSettings(next);
     try {
       await api.saveAppSettings(next);
-    } catch {
-      // Non-fatal preference save failure.
-    }
+    } catch {}
   };
 
   const handleSetModColors = async (pkgIds: string[], hex: string | null) => {
@@ -518,7 +506,6 @@ export default function App() {
       }
 
       if (res.unsubscribed.length > 0) {
-        // Rescan installed mods while removing unsubscribed mods from activeMods cleanly.
         const scan = await api.scanWorkspace();
         previewCacheRef.current.clear();
         setPaths(scan.paths);
@@ -667,7 +654,6 @@ export default function App() {
     setSelectedIds(new Set([pkgId]));
   };
 
-  // Build Inactive & Active lists
   const activeSet = useMemo(() => new Set(activeMods), [activeMods]);
 
   const inactiveAll = useMemo<ColumnModItem[]>(() => {
@@ -854,7 +840,6 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      {/* Compact 34px Native Top Header Bar */}
       <header className="top-bar">
         <div className="top-left">
           <span className="brand-title">RimDock</span>
@@ -910,7 +895,6 @@ export default function App() {
         </div>
 
         <div className="top-right">
-          {/* Presets Menu (First-class in BOTH Simple & Advanced Mode) */}
           <div
             className="presets-dropdown-wrap"
             onClick={(e) => e.stopPropagation()}
@@ -1073,7 +1057,6 @@ export default function App() {
         </div>
       </header>
 
-      {/* Toggleable Compact RimPy Paths Bar in Advanced Mode */}
       {settings.advancedMode && pathsBarOpen && (
         <PathsBar
           settings={settings}
@@ -1085,9 +1068,7 @@ export default function App() {
         />
       )}
 
-      {/* Main Workspace: Persistent Left Preview Panel in BOTH Simple & Advanced Mode */}
       <main className={settings.advancedMode ? "workspace-advanced" : "workspace-simple"}>
-        {/* Zone 1: Persistent Left Mod Details & Preview Panel */}
         <ModDetailsPanel
           advancedMode={settings.advancedMode}
           hideVersionWarnings={settings.hideVersionWarnings}
@@ -1110,7 +1091,6 @@ export default function App() {
           onCopyText={copyText}
         />
 
-        {/* Zone 2: Inactive List */}
         <ModColumn
           kind="inactive"
           title="Inactive"
@@ -1139,7 +1119,6 @@ export default function App() {
           onContextMenu={handleContextMenu}
         />
 
-        {/* Zone 3: Active List */}
         <ModColumn
           kind="active"
           title="Active"
@@ -1174,7 +1153,6 @@ export default function App() {
           onContextMenu={handleContextMenu}
         />
 
-        {/* Zone 4: Far-Right RimPy Vertical Utility Rail (Advanced Mode only) */}
         {settings.advancedMode && (
           <ActionRail
             loading={loading}
@@ -1200,7 +1178,6 @@ export default function App() {
         )}
       </main>
 
-      {/* Real Native 24px Bottom Status Bar */}
       <footer className="status-bar">
         <div className="status-bar-group">
           <span>{mods.length} mods</span>
@@ -1239,7 +1216,6 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Native Right-Click Context Menu */}
       {contextMenu && (
         <div
           className="context-menu"
@@ -1289,7 +1265,6 @@ export default function App() {
 
           <div className="context-sep" />
 
-          {/* RimPy-Style Set Color Swatch Row (Single or Multi-Select, Both Modes) */}
           <div className="context-color-block">
             <div className="context-color-label">
               <Palette size={12} />
@@ -1465,7 +1440,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Modals */}
       {rulesModalTab && (
         <RuleSourcesDrawer
           initialTab={rulesModalTab}
@@ -1573,7 +1547,6 @@ export default function App() {
         />
       )}
 
-      {/* Subtle Native Toasts */}
       <div className="toast-stack" aria-live="polite">
         {toasts.map((t) => (
           <div key={t.id} className={`toast ${t.kind}`}>

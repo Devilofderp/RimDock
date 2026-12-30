@@ -203,7 +203,6 @@ export const ModDetailsPanel: React.FC<ModDetailsPanelProps> = ({
     }
   };
 
-  // All-Diagnostics view when user clicks the header diagnostics counter (Advanced Mode only)
   if (advancedMode && showAllDiagnostics) {
     return (
       <section className="pane">
@@ -328,7 +327,6 @@ export const ModDetailsPanel: React.FC<ModDetailsPanelProps> = ({
         {activePos >= 0 && <span className="pane-count">#{activePos + 1}</span>}
       </div>
 
-      {/* 16:9 Mod Preview Artwork */}
       <div className="preview-box">
         {previewUrl ? (
           <img src={previewUrl} alt={`${mod?.name ?? "Mod"} preview`} />
@@ -342,7 +340,6 @@ export const ModDetailsPanel: React.FC<ModDetailsPanelProps> = ({
         )}
       </div>
 
-      {/* Compact Native Metadata Table */}
       <div className="meta-table">
         <span className="meta-k">Name</span>
         <span className="meta-v" title={mod?.name ?? inspectedId ?? ""}>
@@ -441,7 +438,6 @@ export const ModDetailsPanel: React.FC<ModDetailsPanelProps> = ({
         )}
       </div>
 
-      {/* Native Rectangular Tab Strip (Advanced Mode only) */}
       {advancedMode && (
         <div className="tab-strip" role="tablist">
           <button
@@ -471,7 +467,6 @@ export const ModDetailsPanel: React.FC<ModDetailsPanelProps> = ({
         </div>
       )}
 
-      {/* Scrollable Inner Content */}
       <div className="details-scroll">
         {!inspectedId ? (
           <div className="empty-list">
@@ -525,7 +520,6 @@ export const ModDetailsPanel: React.FC<ModDetailsPanelProps> = ({
           </div>
         ) : tab === "rules" ? (
           <>
-            {/* Tier & Position Summary */}
             <div className="detail-section">
               <div className="detail-section-hdr">
                 <span>Sorting Tier</span>
@@ -544,7 +538,6 @@ export const ModDetailsPanel: React.FC<ModDetailsPanelProps> = ({
               </div>
             </div>
 
-            {/* Incoming Edges (Loads After) */}
             <div className="detail-section">
               <div className="detail-section-hdr">
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
@@ -581,7 +574,6 @@ export const ModDetailsPanel: React.FC<ModDetailsPanelProps> = ({
               )}
             </div>
 
-            {/* Outgoing Edges (Loads Before) */}
             <div className="detail-section">
               <div className="detail-section-hdr">
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
@@ -618,7 +610,6 @@ export const ModDetailsPanel: React.FC<ModDetailsPanelProps> = ({
               )}
             </div>
 
-            {/* Dependencies & Incompatibilities */}
             {mod && (mod.dependencies.length > 0 || mod.incompatibleWith.length > 0) && (
               <div className="detail-section">
                 <div className="detail-section-hdr">
@@ -665,7 +656,6 @@ export const ModDetailsPanel: React.FC<ModDetailsPanelProps> = ({
               </div>
             )}
 
-            {/* Inline User Rules (userRules.json) */}
             <div className="detail-section">
               <div className="detail-section-hdr">
                 <span>User Rules</span>
@@ -770,7 +760,6 @@ export const ModDetailsPanel: React.FC<ModDetailsPanelProps> = ({
             </div>
           </>
         ) : (
-          /* Issues Tab */
           <>
             {mod?.hasDuplicateInstall && (
               <div className="diag-card warning">

@@ -30,7 +30,7 @@ pub struct SteamDbEntry {
     pub package_id: Option<String>,
     pub name: Option<String>,
     pub url: Option<String>,
-    /// Vec of (dep_published_file_id, dep_display_name, dep_url)
+    /// (published_file_id, display_name, url)
     pub dependencies: Vec<(String, Option<String>, Option<String>)>,
 }
 
@@ -58,7 +58,6 @@ pub struct LoadedRuleDatabases {
 }
 
 impl LoadedRuleDatabases {
-    /// Resolve a Steam Workshop URL or display name for a packageId from loaded Steam DBs.
     pub fn lookup_steam_info_by_pkg(&self, pkg: &str) -> Option<(Option<String>, Option<String>)> {
         let key = normalize_pkg(pkg);
         for db in [&self.rimpy_steam_db, &self.steam_db] {
@@ -76,7 +75,6 @@ impl LoadedRuleDatabases {
         None
     }
 
-    /// Return Steam DB dependencies resolved for a mod's publishedFileId.
     pub fn steam_dependencies_for_mod(
         &self,
         m: &ModInfo,
@@ -185,7 +183,6 @@ pub fn save_user_rules(
     fs::write(p, json).map_err(|e| e.to_string())
 }
 
-/// Loads all local/cached rule databases (RimPy Workshop DB 1847679158, cached GitHub DBs, and userRules.json).
 pub fn load_all_rule_databases(paths: &PathConfig, data_dir: &Path) -> LoadedRuleDatabases {
     let mut rimpy_rules = HashMap::new();
     let mut rimpy_steam_db = SteamDbData::default();
@@ -195,7 +192,6 @@ pub fn load_all_rule_databases(paths: &PathConfig, data_dir: &Path) -> LoadedRul
         let rimpy_dir = Path::new(rimpy_dir_str);
         if rimpy_dir.is_dir() {
             rimpy_detected = true;
-            // Support both db/communityRules.json and communityRules.json layouts.
             for candidate in [
                 rimpy_dir.join("db").join("communityRules.json"),
                 rimpy_dir.join("communityRules.json"),
@@ -274,7 +270,6 @@ pub fn load_all_rule_databases(paths: &PathConfig, data_dir: &Path) -> LoadedRul
     }
 }
 
-/// Sync open Community Rules and/or Steam Workshop DB from GitHub into RimDock's cache directory.
 pub async fn sync_open_databases(
     data_dir: &Path,
     sync_community_rules: bool,
@@ -302,7 +297,6 @@ pub async fn sync_open_databases(
             .text()
             .await
             .map_err(|e| format!("Failed to read Community Rules body: {e}"))?;
-        // Verify JSON is parseable before replacing cache.
         let parsed = parse_community_rules_json(&body);
         if parsed.is_empty() {
             return Err("Downloaded communityRules.json contained zero valid rules".to_string());
@@ -342,8 +336,6 @@ pub async fn sync_open_databases(
     Ok(meta)
 }
 
-/// Parses RimPy / RimSort `communityRules.json` supporting both wrapped (`{"rules": {...}}`) and flat schemas,
-/// as well as object-map and array rule values.
 pub fn parse_community_rules_json(json_str: &str) -> HashMap<String, ParsedRuleEntry> {
     let Ok(root) = serde_json::from_str::<Value>(json_str) else {
         return HashMap::new();
@@ -418,7 +410,6 @@ fn parse_bool_flag(val: &Value) -> bool {
     }
 }
 
-/// Parses RimPy `db.json` and RimSort `steamDB.json`.
 pub fn parse_steam_db_json(json_str: &str) -> SteamDbData {
     let Ok(root) = serde_json::from_str::<Value>(json_str) else {
         return SteamDbData::default();

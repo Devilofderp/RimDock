@@ -37,16 +37,11 @@ function blendRgb(
   return `rgb(${r}, ${g}, ${b})`;
 }
 
-/**
- * Computes restrained flat matte row styling CSS variables from a hex color
- * so custom mod row colors blend cleanly with RimDock's dark desktop theme
- * without neon glare or unreadable text contrast.
- */
 export function computeRowColorStyle(hex: string): React.CSSProperties | undefined {
   const rgb = parseHexRgb(hex);
   if (!rgb) return undefined;
 
-  // Lift very dark user-picked colors slightly for the left bar and text harmonization.
+  // Lift very dark colors so the left accent bar and tinted text stay readable.
   const luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
   const lifted: [number, number, number] =
     luma < 70

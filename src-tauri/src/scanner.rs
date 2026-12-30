@@ -21,7 +21,6 @@ const OFFICIAL_DLCS: &[(&str, &str)] = &[
     ("ludeon.rimworld.odyssey", "Odyssey"),
 ];
 
-/// Scan Official Data DLCs, Local Mods, and Steam Workshop 294100 mods in parallel.
 pub fn scan_all_mods(paths: &PathConfig) -> Vec<ModInfo> {
     let mut candidates: Vec<(PathBuf, ModSource)> = Vec::new();
 
@@ -42,9 +41,6 @@ pub fn scan_all_mods(paths: &PathConfig) -> Vec<ModInfo> {
         .filter_map(|(dir, source)| parse_mod_folder(&dir, source, game_ver))
         .collect();
 
-    // Deduplicate by normalized package_id deterministically:
-    // Official > Local > Workshop, then game-version-compatible, then highest supported version,
-    // then newest Workshop PublishedFileId.
     let mut by_id: HashMap<String, ModInfo> = HashMap::with_capacity(parsed.len());
     for mut m in parsed {
         if let Some(existing) = by_id.get_mut(&m.package_id) {
@@ -127,7 +123,7 @@ fn find_about_xml(mod_dir: &Path) -> Option<PathBuf> {
     if lower.is_file() {
         return Some(lower);
     }
-    // Case-insensitive scan fallback for Linux/unusual capitalization.
+    // Case-insensitive fallback for case-sensitive filesystems.
     if let Ok(entries) = fs::read_dir(mod_dir) {
         for e in entries.flatten() {
             if e.file_name().to_string_lossy().eq_ignore_ascii_case("about") && e.path().is_dir() {
@@ -198,7 +194,6 @@ pub fn parse_mod_folder(
         return None;
     }
 
-    // Ensure official packs have clean display names even when About.xml omits <name>.
     if info.source == ModSource::Official {
         for &(pid, display) in OFFICIAL_DLCS {
             if info.package_id == pid {
@@ -214,7 +209,6 @@ pub fn parse_mod_folder(
 }
 
 fn decode_xml_bytes(bytes: &[u8]) -> String {
-    // Strip UTF-8 BOM if present.
     let slice = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         &bytes[3..]
     } else {
@@ -245,7 +239,6 @@ struct RawAboutData {
     incompatible_with_by_version: BTreeMap<String, Vec<String>>,
 }
 
-/// Parses a RimWorld About.xml string with full `*ByVersion` tag resolution and malformed-XML resilience.
 pub fn parse_about_xml(
     xml: &str,
     folder_name: &str,
@@ -270,7 +263,6 @@ pub fn parse_about_xml(
                 let tag = String::from_utf8_lossy(e.name().as_ref()).to_lowercase();
                 text_buf.clear();
 
-                // Detect start of a <li> inside modDependencies or modDependenciesByVersion/<vX.Y>.
                 if tag == "li" {
                     let parent = stack.last().map(String::as_str);
                     let grand = stack.len().checked_sub(2).and_then(|i| stack.get(i)).map(String::as_str);
@@ -392,7 +384,7 @@ pub fn parse_about_xml(
                         }
                     }
 
-                    // Pop matching tag (or top tag on mismatch so malformed XML recovers cleanly).
+                    // Truncate to matching tag so malformed About.xml recovers instead of aborting.
                     if let Some(pos) = stack.iter().rposition(|t| t == &end_tag) {
                         stack.truncate(pos);
                     } else {
@@ -403,7 +395,7 @@ pub fn parse_about_xml(
             }
             Ok(Event::Eof) => break,
             Err(_) => {
-                // Resiliently keep whatever metadata was parsed prior to malformed syntax.
+                // Keep partial metadata parsed before malformed XML.
                 break;
             }
             _ => {}
@@ -438,7 +430,6 @@ pub fn parse_about_xml(
         "Unknown".to_string()
     };
 
-    // Merge base + version-keyed metadata for the detected RimWorld version.
     let mut dependencies = raw.dependencies;
     if let Some(ver_deps) = select_version_bucket(&raw.dependencies_by_version, game_version_short) {
         for dep in ver_deps {
@@ -510,14 +501,12 @@ fn select_version_bucket<'a, T>(
     };
     let target = parse_ver_tuple(gv)?;
 
-    // Exact match first (e.g. v1.6 or 1.6).
     for (k, v) in buckets {
         if parse_ver_tuple(k) == Some(target) {
             return Some(v);
         }
     }
 
-    // Fallback to highest version <= game version (e.g., v1.6 when running 1.7).
     let mut best_le: Option<((u32, u32), &Vec<T>)> = None;
     let mut highest_any: Option<((u32, u32), &Vec<T>)> = None;
     for (k, v) in buckets {

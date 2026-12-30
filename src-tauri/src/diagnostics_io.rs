@@ -14,7 +14,6 @@ use std::path::Path;
 const MAX_PREVIEW_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_SAVE_HEADER_EVENTS: usize = 50_000;
 
-/// Encode raw bytes to standard base64 without external crate dependencies.
 pub fn base64_encode(input: &[u8]) -> String {
     const TABLE: &[u8; 64] =
         b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -41,7 +40,6 @@ pub fn base64_encode(input: &[u8]) -> String {
     out
 }
 
-/// Safely reads About/Preview.png (or Preview.jpg / ModIcon.png) inside a mod folder as a data URL.
 pub fn read_mod_preview_data_url(mod_folder: &Path) -> Result<Option<String>, String> {
     let candidates = [
         ("About", "Preview.png", "image/png"),
@@ -63,7 +61,6 @@ pub fn read_mod_preview_data_url(mod_folder: &Path) -> Result<Option<String>, St
         }
     }
 
-    // Case-insensitive fallback scan inside About/ if exact case wasn't found.
     if chosen.is_none() {
         let about_dir = ["About", "about"]
             .iter()
@@ -105,7 +102,6 @@ pub fn read_mod_preview_data_url(mod_folder: &Path) -> Result<Option<String>, St
     Ok(Some(format!("data:{mime};base64,{b64}")))
 }
 
-/// Lists RimWorld `.rws` save files sorted newest first.
 pub fn list_save_files(saves_dir: &Path) -> Vec<SaveFileInfo> {
     let Ok(entries) = fs::read_dir(saves_dir) else {
         return Vec::new();
@@ -153,7 +149,6 @@ pub fn list_save_files(saves_dir: &Path) -> Vec<SaveFileInfo> {
     items.into_iter().map(|(_, info)| info).collect()
 }
 
-/// Streams only the `<meta>` header of a `.rws` save file without loading the save body.
 pub fn parse_save_meta_from_reader<R: BufRead>(
     reader_in: R,
 ) -> Result<(Option<String>, Vec<String>, Vec<String>), String> {
@@ -183,7 +178,7 @@ pub fn parse_save_meta_from_reader<R: BufRead>(
                 if tag == "meta" {
                     in_meta = true;
                 } else if tag == "game" && !in_meta {
-                    // Reached save body without finding </meta>; stop immediately.
+                    // Stop before <game> so large save bodies are never loaded into memory.
                     break;
                 }
                 stack.push(tag);
@@ -276,7 +271,6 @@ pub fn read_save_modlist(
         .cloned()
         .collect();
 
-    // Count shared mods whose relative index changed.
     let current_common: Vec<&str> = current_norm
         .iter()
         .filter(|id| save_set.contains(id.as_str()))
@@ -310,7 +304,6 @@ pub fn read_save_modlist(
     })
 }
 
-/// Analyze a RimWorld Player.log (both RimWorld 1.7 Waylith and legacy Unity formats).
 pub fn analyze_player_log_file(log_path: &Path, mods: &[ModInfo]) -> Result<PlayerLogAnalysis, String> {
     let meta = fs::metadata(log_path)
         .map_err(|e| format!("Failed to read Player.log metadata: {e}"))?;
@@ -338,7 +331,6 @@ pub fn analyze_player_log_reader<R: BufRead>(
     modified_at: Option<String>,
     mods: &[ModInfo],
 ) -> Result<PlayerLogAnalysis, String> {
-    // Build fast lookup tables to match log culprits back to installed packageIds.
     let mut pkg_lookup: HashMap<String, String> = HashMap::with_capacity(mods.len());
     let mut name_lookup: HashMap<String, String> = HashMap::with_capacity(mods.len());
     for m in mods {
@@ -354,7 +346,6 @@ pub fn analyze_player_log_reader<R: BufRead>(
         if let Some(pkg) = name_lookup.get(&norm) {
             return Some(pkg.clone());
         }
-        // Fallback 1: direct compact substring match (e.g. "HugsLib" -> "unlimitedhugs.hugslib").
         let compact: String = norm
             .chars()
             .filter(|c| c.is_ascii_alphanumeric())
@@ -381,8 +372,6 @@ pub fn analyze_player_log_reader<R: BufRead>(
                 }
             }
         }
-        // Fallback 2: split PascalCase/dot assembly names (e.g. "TorannMagic" -> ["torann", "magic"])
-        // and check whether every token (>=3 chars) appears in packageId + name + author.
         let tokens = split_identifier_tokens(hint);
         if tokens.len() >= 2 {
             for m in mods {
@@ -405,7 +394,6 @@ pub fn analyze_player_log_reader<R: BufRead>(
     let mut failed_asm_set: HashSet<String> = HashSet::new();
     let mut failed_assemblies: Vec<String> = Vec::new();
 
-    // Keyed by (category_discriminant, normalized_label)
     let mut culprit_map: HashMap<(u8, String), LogCulpritSummary> = HashMap::new();
     let mut recent_errors: Vec<String> = Vec::new();
     let mut recent_err_seen: HashSet<String> = HashSet::new();
@@ -426,7 +414,6 @@ pub fn analyze_player_log_reader<R: BufRead>(
             continue;
         }
 
-        // Header version extraction (Waylith: "Version:   1.7.5028.893", Unity: "RimWorld 1.6.xxxx")
         if game_version.is_none() && total_lines <= 60 {
             if let Some(rest) = trimmed.strip_prefix("Version:") {
                 let v = rest.trim();
@@ -451,7 +438,6 @@ pub fn analyze_player_log_reader<R: BufRead>(
             warning_lines += 1;
         }
 
-        // 1. Duplicate packageId warnings/errors
         if let Some(idx) = trimmed.find("Tried loading mod with the same packageId multiple times:")
         {
             let after = &trimmed[idx + "Tried loading mod with the same packageId multiple times:".len()..];
@@ -485,7 +471,6 @@ pub fn analyze_player_log_reader<R: BufRead>(
             continue;
         }
 
-        // 2. ReflectionTypeLoadException / failed assembly load
         if let Some(idx) = trimmed.find("ReflectionTypeLoadException getting types in assembly ") {
             let after = &trimmed[idx + "ReflectionTypeLoadException getting types in assembly ".len()..];
             let asm = after
@@ -513,7 +498,6 @@ pub fn analyze_player_log_reader<R: BufRead>(
             continue;
         }
 
-        // 3. XML Def loading failure
         if let Some(idx) = trimmed.find("Exception loading def from file ") {
             let likely = extract_likely_tag(trimmed);
             let after = &trimmed[idx + "Exception loading def from file ".len()..];
@@ -537,7 +521,6 @@ pub fn analyze_player_log_reader<R: BufRead>(
             continue;
         }
 
-        // 4. [Likely: <ModName>] tagged errors (RimWorld 1.6/1.7 & HugsLib/Waylith)
         if is_error_line {
             if let Some(likely_mod) = extract_likely_tag(trimmed) {
                 let matched = resolve_mod(&likely_mod);
@@ -559,7 +542,6 @@ pub fn analyze_player_log_reader<R: BufRead>(
                 continue;
             }
 
-            // 5. Repeated untagged runtime errors like "Exception spawning loaded thing ..."
             if trimmed.contains("Exception spawning loaded thing ") {
                 let key = "exception spawning loaded thing";
                 upsert_culprit(
@@ -575,7 +557,6 @@ pub fn analyze_player_log_reader<R: BufRead>(
                 continue;
             }
 
-            // 6. Other [Verse] errors (skip noisy stack lines, keep distinct summaries)
             if trimmed.contains("[Verse]") && recent_errors.len() < 80 {
                 push_recent_error(&mut recent_errors, &mut recent_err_seen, trimmed);
             }

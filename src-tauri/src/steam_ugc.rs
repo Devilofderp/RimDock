@@ -24,8 +24,6 @@ pub struct SteamUnsubArgs {
     pub published_file_ids: Vec<u64>,
 }
 
-/// Parses `--steam-unsub <game_dir> <id1> [id2 ...]` from process arguments.
-/// Returns `None` if this process was not invoked in Steam helper mode.
 pub fn parse_steam_unsub_args<I, S>(args: I) -> Option<Result<SteamUnsubArgs, String>>
 where
     I: IntoIterator<Item = S>,
@@ -75,7 +73,6 @@ where
     }))
 }
 
-/// Locates RimWorld's Steamworks shared library inside `game_dir`.
 pub fn resolve_steam_api_dll(game_dir: &Path) -> Result<PathBuf, String> {
     if !game_dir.is_dir() {
         return Err(format!(
@@ -146,8 +143,6 @@ pub fn resolve_steam_api_dll(game_dir: &Path) -> Result<PathBuf, String> {
     ))
 }
 
-/// Entry point called early in `main.rs` before starting the Tauri GUI.
-/// Returns `Some(exit_code)` when `--steam-unsub` was handled, or `None` for normal GUI launch.
 pub fn run_steam_unsub_cli(args: &[String]) -> Option<i32> {
     let parsed = parse_steam_unsub_args(args)?;
     let result = match parsed {
@@ -173,7 +168,6 @@ pub fn run_steam_unsub_cli(args: &[String]) -> Option<i32> {
     Some(exit_code)
 }
 
-/// Parses structured JSON output from the isolated `--steam-unsub` child process.
 pub fn parse_unsub_worker_output(
     stdout: &str,
     stderr: &str,
@@ -221,7 +215,6 @@ impl Drop for SteamShutdownGuard<'_> {
     }
 }
 
-/// Runs Steamworks `ISteamUGC` unsubscription inside the isolated child process.
 pub fn execute_steam_unsub(req: &SteamUnsubArgs) -> UnsubscribeResult {
     let all_failed = |message: String| UnsubscribeResult {
         unsubscribed: Vec::new(),
@@ -238,7 +231,6 @@ pub fn execute_steam_unsub(req: &SteamUnsubArgs) -> UnsubscribeResult {
         Err(e) => return all_failed(e),
     };
 
-    // Configure RimWorld Steam App ID before initializing Steamworks.
     std::env::set_var("SteamAppId", RIMWORLD_APP_ID);
     std::env::set_var("SteamGameId", RIMWORLD_APP_ID);
 
@@ -263,7 +255,6 @@ pub fn execute_steam_unsub(req: &SteamUnsubArgs) -> UnsubscribeResult {
         return all_failed(e);
     }
 
-    // Ensure SteamAPI_Shutdown() always runs before returning.
     let shutdown_sym: Option<Symbol<'_, unsafe extern "C" fn()>> =
         unsafe { lib.get(b"SteamAPI_Shutdown\0").ok() };
     let _shutdown_guard = SteamShutdownGuard {
@@ -295,8 +286,7 @@ pub fn execute_steam_unsub(req: &SteamUnsubArgs) -> UnsubscribeResult {
             }
         };
 
-    // Branch cleanly between Steamworks SDK 1.59+ (ISteamUGC v020/v021 with bIncludeLocallyDisabled)
-    // and legacy v016-v019 signatures.
+    // Steamworks SDK 1.59+ (ISteamUGC v020+) added the bIncludeLocallyDisabled parameter.
     let sub_query = match SubscribedItemsQuery::load(&lib, ugc_version) {
         Ok(q) => q,
         Err(e) => return all_failed(e),
@@ -310,7 +300,6 @@ pub fn execute_steam_unsub(req: &SteamUnsubArgs) -> UnsubscribeResult {
             run_callbacks();
         }
 
-        // Send initial unsubscribe request.
         let _call_handle = unsafe { unsubscribe_item(ugc_ptr, file_id) };
 
         let started = Instant::now();

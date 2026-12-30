@@ -652,7 +652,7 @@ pub fn launch_rimworld(
         .filter(|s| !s.is_empty())
         .collect();
 
-    // Support RimWorld 1.7 RimWorld.exe as well as legacy RimWorldWin64.exe directly (preserves launch args cleanly).
+    // Launch executable directly when found so launch args are preserved.
     if let Some(ref game_dir) = cache.paths.game_dir {
         if let Some(exe) = find_rimworld_executable(Path::new(game_dir)) {
             let mut cmd = Command::new(&exe);
@@ -728,7 +728,6 @@ pub async fn unsubscribe_workshop_items(
         "RimWorld Game Folder is not configured. Set it in Paths or Settings.".to_string()
     })?;
 
-    // Fast pre-check so missing steam_api64.dll fails immediately with a clear error.
     steam_ugc::resolve_steam_api_dll(Path::new(&game_dir))?;
 
     let exe_path = std::env::current_exe()

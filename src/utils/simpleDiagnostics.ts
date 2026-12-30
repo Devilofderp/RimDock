@@ -23,11 +23,6 @@ function resolveModDisplayName(
   return pkgId ?? "another mod";
 }
 
-/**
- * Formats a diagnostic cleanly relative to `currentPkgId` for Simple Mode:
- * never repeats the selected mod's own name and never dumps raw packageIds
- * when a friendly display name exists.
- */
 export function formatSimpleDiagnostic(
   issue: DiagnosticIssue,
   currentPkgId: string,
@@ -87,9 +82,6 @@ export function formatSimpleDiagnostic(
   }
 }
 
-/**
- * Returns the clean, deduplicated list of Simple Mode issues for a selected mod.
- */
 export function getSimpleIssuesForMod(
   pkgId: string | null,
   mod: ModInfo | undefined,
@@ -141,7 +133,6 @@ export function getSimpleIssuesForMod(
     });
   }
 
-  // Cover inactive mods that have version mismatch or duplicate installs cleanly.
   if (
     !hideVersionWarnings &&
     mod &&

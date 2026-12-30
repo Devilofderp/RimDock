@@ -111,7 +111,6 @@ fn build_active_graph(
     let mut missing_deps_map: HashMap<String, Vec<ModDependency>> = HashMap::new();
     let mut tiers: HashMap<String, (u8, Option<RuleSource>)> = HashMap::new();
 
-    // 1. Canonical official DLC chain among active official packs.
     let active_officials: Vec<&str> = CANONICAL_OFFICIAL_ORDER
         .iter()
         .copied()
@@ -129,7 +128,7 @@ fn build_active_graph(
         });
     }
 
-    // Track explicit loadBefore/forceLoadBefore edges so implicit dependency edges never fight explicit overrides.
+    // Track explicit order edges so implicit dependency edges never override them.
     let mut explicit_order_pairs: HashSet<(String, String)> = HashSet::new();
 
     let push_edge = |edges: &mut Vec<GraphEdge>,
@@ -157,7 +156,6 @@ fn build_active_graph(
         });
     };
 
-    // 2. Gather rules per active mod from each enabled source in configured priority order.
     let mut ordered_sources: Vec<RuleSource> = settings.priority_order.clone();
     for fallback in [
         RuleSource::SteamDb,
@@ -197,7 +195,6 @@ fn build_active_graph(
             continue;
         };
 
-        // Base structural tier assignment.
         let mut tier: u8 = if mod_info.is_core {
             2
         } else if mod_info.is_dlc {
@@ -213,7 +210,6 @@ fn build_active_graph(
             None
         };
 
-        // Version mismatch diagnostic.
         if !mod_info.is_core && !mod_info.is_dlc && !mod_info.supported_for_game_version {
             if let Some(gv) = game_version_short {
                 let supported_str = if mod_info.supported_versions.is_empty() {
@@ -525,7 +521,6 @@ fn build_active_graph(
         tiers.insert(pkg.clone(), (tier, tier_source));
     }
 
-    // Add dependency edges unless an explicit opposite order rule exists.
     for (dep_id, mod_id, src, comment) in pending_dep_edges {
         if explicit_order_pairs.contains(&(mod_id.clone(), dep_id.clone())) {
             continue;
@@ -681,8 +676,6 @@ fn record_incompatibility(
     }
 }
 
-/// Analyze the current (unsorted) active mod list to produce full inspector explanations and diagnostics,
-/// including load-order violation warnings relative to the current active list positions.
 pub fn analyze_active_mods(
     active_ids: &[String],
     all_mods: &[ModInfo],
@@ -740,7 +733,6 @@ pub fn analyze_active_mods(
     (explanations, graph.diagnostics)
 }
 
-/// Deterministic tiered topological sort with minimal-disruption cycle breaking.
 pub fn sort_active_mods(
     active_ids: &[String],
     all_mods: &[ModInfo],
@@ -750,7 +742,6 @@ pub fn sort_active_mods(
 ) -> SortResult {
     let start = Instant::now();
 
-    // Deduplicate active_ids while preserving input set.
     let mut unique_active: Vec<String> = Vec::with_capacity(active_ids.len());
     let mut seen = HashSet::new();
     for id in active_ids {
@@ -768,7 +759,6 @@ pub fn sort_active_mods(
     let mut graph =
         build_active_graph(&unique_active, &mods_by_id, dbs, settings, game_version_short);
 
-    // Deduplicate directed pairs (u, v) for the topological solver, keeping strongest edge metadata.
     let mut active_edge_map: HashMap<(String, String), GraphEdge> = HashMap::new();
     for e in &graph.edges {
         let key = (e.from.clone(), e.to.clone());
@@ -846,7 +836,6 @@ pub fn sort_active_mods(
         }
 
         if sorted.len() < unique_active.len() {
-            // Cycle detected among unplaced nodes — locate exact cycle and break weakest edge.
             let unplaced: Vec<String> = unique_active
                 .iter()
                 .filter(|id| !placed.contains(*id))
@@ -922,7 +911,7 @@ pub fn sort_active_mods(
                 })
                 .cloned()
             {
-                // Safety fallback: force-release highest-priority remaining node so we can never stall.
+                // Force-release one node if cycle lookup misses so Kahn's loop cannot stall.
                 in_degree.insert(next_id.clone(), 0);
                 heap.push(make_heap_item(&next_id));
             }

@@ -63,9 +63,7 @@ pub struct ModDependency {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModInfo {
-    /// Lowercased normalized packageId used as canonical key.
     pub package_id: String,
-    /// Original casing from About.xml (or folder fallback).
     pub raw_package_id: String,
     pub name: String,
     pub author: String,
@@ -128,7 +126,7 @@ pub struct RuleDbSettings {
     pub use_community_rules: bool,
     pub use_steam_db: bool,
     pub use_user_rules: bool,
-    /// Ordered list of sources from lowest to highest priority (later overrides/wins tie-breaks).
+    /// Lowest to highest priority; later entries override earlier ones.
     pub priority_order: Vec<RuleSource>,
 }
 
